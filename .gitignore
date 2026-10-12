@@ -11,3 +11,6 @@ kite-session*.json
 node_modules/
 data/
 downloads/
+
+# Local tool settings
+.claude/
