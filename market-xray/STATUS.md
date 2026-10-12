@@ -43,9 +43,9 @@ npm test
 
 | Pass | Time zone | Tests | Result |
 |---|---|---|---|
-| 1 | UTC | 183 | pass |
-| 2 | America/New_York | 183 | pass |
-| 3 | America/St_Johns | 183 | pass |
+| 1 | UTC | 191 | pass |
+| 2 | America/New_York | 191 | pass |
+| 3 | America/St_Johns | 191 | pass |
 
 The full run takes under 2 seconds. `npm test` does not type-check; `jsconfig.json` gives editor hints only. The FIELD v3 prototype's 47 checks test the old synthetic UI and say nothing about this code.
 
@@ -56,6 +56,8 @@ An adversarial review checked the code and documents through five lenses: honest
 ## Next step
 
 Data route chosen 2026-10-12: Kite Connect (Connect app type, 500 credits per 30 days). Local redirect URL `http://127.0.0.1:8765/kite/callback`; no postback URL, because Market X-Ray places no orders. Keep the API key and secret out of the repository and out of chat.
+
+Kite tooling is built (`adapters/kite/`): `npm run kite:login` prints the Kite login link and catches the redirect, `npm run kite:check` confirms the session and whether market data is allowed, and `npm run kite:instruments` saves the dated instrument list to the gitignored `data/` folder. The current app is the free Personal type, which has no quotes, depth, WebSockets or candles; market data needs the app switched to Connect.
 
 Finish slice 1b. The documentation research is done; loading real rows waits on your decisions in PROBE_1B.md: a data route, the audience, NSE files you download yourself, and approval to download Upstox's public instrument file. Then `node probe/load.js` loads them and names any column that differs.
 

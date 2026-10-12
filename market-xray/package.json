@@ -12,6 +12,9 @@
     "test:utc": "TZ=UTC node --test \"test/**/*.test.js\"",
     "test:ny": "TZ=America/New_York node --test \"test/**/*.test.js\"",
     "test:nf": "TZ=America/St_Johns node --test \"test/**/*.test.js\"",
-    "demo": "node examples/print-fixtures.js"
+    "demo": "node examples/print-fixtures.js",
+    "kite:login": "node adapters/kite/login.js",
+    "kite:check": "node adapters/kite/check.js",
+    "kite:instruments": "node adapters/kite/instruments.js"
   }
 }

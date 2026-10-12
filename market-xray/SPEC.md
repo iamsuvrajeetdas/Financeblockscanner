@@ -24,6 +24,7 @@ Rule ids prefix test names, so a failing test points at its rule.
 | DRIFT | This file and `DATA_CONTRACT.md` stay in step with the code (checked by `test/contract-drift.test.js`). |
 | PORT | `src/` is plain browser-portable ES modules: relative `./` imports only, no Node globals, no regex literals, no clock or local-time calls. |
 | DEMO | `npm run demo` prints every fixture and never prints `Live`. |
+| KITE | Kite Connect tooling under `adapters/kite/` keeps the API key, secret and session token in `~/.config/market-xray` (outside the repository, mode 600) or the environment, never prints the secret or token, and makes read-only calls. The account holder logs in to Kite themselves. |
 | PROBE | Probe tooling under `probe/` reads a source file passed as a path, maps rows to constructor inputs, and reports each rejected row with its error code. It is research tooling, never imported by `src/`. |
 
 Further rules:

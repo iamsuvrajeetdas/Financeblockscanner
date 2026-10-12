@@ -42,4 +42,5 @@ Bad input throws a `ContractError` that names the field, value, rule, fix and SP
 | `test/`, `examples/` | One test file per module plus drift, portability and demo tests; the demo script |
 | `STATUS.md`, `SPEC.md`, `DATA_CONTRACT.md` | What exists and what is next; rules and API; records, sources and claims |
 | `PROBE_1B.md`, `probe/` | Source feasibility findings and the loader that maps real files into records |
+| `adapters/kite/` | Kite login, account check and instrument-list download (`npm run kite:login`, `kite:check`, `kite:instruments`) |
 | `TODOS.md`, `PLAN_SLICE1.md` | Deferred work by slice; the reviewed plan and decisions |
