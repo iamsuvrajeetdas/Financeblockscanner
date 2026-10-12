@@ -1,0 +1,55 @@
+{
+  "mode": "whole-universe candidates, five per side, explicit sector scope",
+  "source_mockup": null,
+  "user_reference": "Earlier green/black/yellow poster identity plus latest Order Block screenshots for a clear five-stock scanner",
+  "html_file": "index.html",
+  "pretext_tier": "card/grid: prepare + layout for descriptive text",
+  "framework": "vanilla HTML/CSS/JS",
+  "date": "2026-10-11",
+  "screen": "buying-selling-scanner",
+  "brand": "FIELD (provisional)",
+  "status": "FIELD v3 reference implemented; superseded as target by unbuilt Market X-Ray specification",
+  "runtime_data": "synthetic fixtures",
+  "independent_review": {
+    "status": "completed",
+    "date": "2026-10-11",
+    "scope": "product direction, source/design, existing verification evidence; no live feed or new UI validation",
+    "report": "../MARKET_XRAY_REVIEW.md"
+  },
+  "verification": [
+    "verification.json",
+    "final-verification.json"
+  ],
+  "local_fonts": true,
+  "network_dependencies": false,
+  "revision": "five-per-side",
+  "maximum_visible_stocks": 10,
+  "ranking_status": "relative-volume interpretation is provisional",
+  "maximum_per_side": 5,
+  "fixture_universe_size": 20,
+  "background_monitoring": "required next production slice, not connected in prototype",
+  "verification_scope": "Existing FIELD v3 synthetic prototype only; 47 previously passing browser checks. Not rerun for documentation-only review.",
+  "target": {
+    "brand": "Market X-Ray",
+    "revision": "4.1-target",
+    "status": "specified, not implemented",
+    "design": "DESIGN.md",
+    "handoff": "../CLAUDE_BUILD_HANDOFF.md",
+    "core": [
+      "typed institutional activity",
+      "observed liquidity levels",
+      "sourced executed volume at price",
+      "price-first strong-setup shortlist",
+      "last 5/10 same-stock episodes with 1/3/5-session outcomes"
+    ],
+    "runtimeChangedInReview": false,
+    "verification": "not yet run for target",
+    "historicalResults": "not calculated; methodology specified, not quantitatively validated",
+    "fundamentals": "../MARKET_XRAY_FUNDAMENTALS.md",
+    "methodsReview": {
+      "status": "completed",
+      "date": "2026-10-11",
+      "scope": "independent event-study and evidence-method review; no historical data or returns tested"
+    }
+  }
+}

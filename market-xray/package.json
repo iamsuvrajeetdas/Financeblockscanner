@@ -1,0 +1,17 @@
+{
+  "name": "market-xray",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Market X-Ray slice 1: evidence contract and typed evidence core (fixture-only, read-only).",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "npm run test:utc && npm run test:ny && npm run test:nf",
+    "test:utc": "TZ=UTC node --test \"test/**/*.test.js\"",
+    "test:ny": "TZ=America/New_York node --test \"test/**/*.test.js\"",
+    "test:nf": "TZ=America/St_Johns node --test \"test/**/*.test.js\"",
+    "demo": "node examples/print-fixtures.js"
+  }
+}

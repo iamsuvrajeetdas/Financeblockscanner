@@ -1,0 +1,21 @@
+{
+  "date": "2026-10-11",
+  "revision": "five-per-side",
+  "fonts": {
+    "display": true,
+    "interface": true,
+    "numbers": true
+  },
+  "errors": [],
+  "failedRequests": [],
+  "checkedWidths": [
+    360,
+    375,
+    390,
+    768,
+    1024,
+    1440
+  ],
+  "marketData": "synthetic",
+  "backgroundCoverage": "20 fixtures evaluated; full live-universe worker remains to build"
+}

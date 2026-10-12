@@ -1,0 +1,13 @@
+# OS and editor noise
+.DS_Store
+# Secrets and local settings: never commit keys, tokens or sessions
+.env
+.env.*
+*.local
+*.pem
+*.key
+kite-session*.json
+# Dependencies and local data downloads (the probe reads files you download; they stay local)
+node_modules/
+data/
+downloads/

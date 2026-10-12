@@ -1,0 +1,254 @@
+{
+  "revision": "five-per-side",
+  "date": "2026-10-11",
+  "scope": "Twenty-stock synthetic universe, no live feed or persistent background service",
+  "checks": [
+    {
+      "name": "Five independent buying ranks",
+      "passed": true
+    },
+    {
+      "name": "Five independent selling ranks",
+      "passed": true
+    },
+    {
+      "name": "Entire demo universe evaluated before display limit",
+      "passed": true
+    },
+    {
+      "name": "Charts open on demand; no initial chart render",
+      "passed": true
+    },
+    {
+      "name": "Every visible row labels its sector",
+      "passed": true
+    },
+    {
+      "name": "Explicit sector filter scopes both sides",
+      "passed": true
+    },
+    {
+      "name": "Scope does not reduce evaluated universe",
+      "passed": true
+    },
+    {
+      "name": "Stock chart opens with selected symbol",
+      "passed": true
+    },
+    {
+      "name": "Opposing sector never excludes a stock",
+      "passed": true
+    },
+    {
+      "name": "Chart interval changes aggregate and partial label",
+      "passed": true
+    },
+    {
+      "name": "Escape closes chart and returns focus",
+      "passed": true
+    },
+    {
+      "name": "Saved stocks use same two-sided scope",
+      "passed": true
+    },
+    {
+      "name": "Bookmark persists after reload",
+      "passed": true
+    },
+    {
+      "name": "Empty buying side is honest within IT",
+      "passed": true
+    },
+    {
+      "name": "Exploring sector trends preserves explicit IT scope",
+      "passed": true
+    },
+    {
+      "name": "Off-screen matching stock is searchable",
+      "passed": true
+    },
+    {
+      "name": "High-volume invalidated setup is excluded",
+      "passed": true
+    },
+    {
+      "name": "Missing volume is excluded",
+      "passed": true
+    },
+    {
+      "name": "Below-usual volume does not fill a slot",
+      "passed": true
+    },
+    {
+      "name": "Previously off-screen selling candidate enters when it outranks visible stocks",
+      "passed": true
+    },
+    {
+      "name": "Previously nonqualifying stock can become a displayed buying match",
+      "passed": true
+    },
+    {
+      "name": "An invalidated displayed stock leaves and next candidate returns",
+      "passed": true
+    },
+    {
+      "name": "Sector scores and direction never rerank stock setups",
+      "passed": true
+    },
+    {
+      "name": "Selling-only view still capped at five",
+      "passed": true
+    },
+    {
+      "name": "Guide distinguishes setup direction from actual buy/sell order flow",
+      "passed": true
+    },
+    {
+      "name": "State loading",
+      "passed": true
+    },
+    {
+      "name": "State empty",
+      "passed": true
+    },
+    {
+      "name": "State stale",
+      "passed": true
+    },
+    {
+      "name": "State error",
+      "passed": true
+    },
+    {
+      "name": "Disconnect uses last scan wording and unavailable sector values",
+      "passed": true
+    },
+    {
+      "name": "Retry restores ten example matches",
+      "passed": true
+    },
+    {
+      "name": "Scanner fits 360",
+      "passed": true,
+      "details": {
+        "scroll": 360,
+        "width": 360,
+        "rowOverflow": false
+      }
+    },
+    {
+      "name": "Stock details fit 360",
+      "passed": true,
+      "details": {
+        "scroll": 338,
+        "width": 338
+      }
+    },
+    {
+      "name": "Scanner fits 375",
+      "passed": true,
+      "details": {
+        "scroll": 375,
+        "width": 375,
+        "rowOverflow": false
+      }
+    },
+    {
+      "name": "Stock details fit 375",
+      "passed": true,
+      "details": {
+        "scroll": 353,
+        "width": 353
+      }
+    },
+    {
+      "name": "Scanner fits 390",
+      "passed": true,
+      "details": {
+        "scroll": 390,
+        "width": 390,
+        "rowOverflow": false
+      }
+    },
+    {
+      "name": "Stock details fit 390",
+      "passed": true,
+      "details": {
+        "scroll": 368,
+        "width": 368
+      }
+    },
+    {
+      "name": "Scanner fits 768",
+      "passed": true,
+      "details": {
+        "scroll": 768,
+        "width": 768,
+        "rowOverflow": false
+      }
+    },
+    {
+      "name": "Stock details fit 768",
+      "passed": true,
+      "details": {
+        "scroll": 726,
+        "width": 726
+      }
+    },
+    {
+      "name": "Scanner fits 1024",
+      "passed": true,
+      "details": {
+        "scroll": 1024,
+        "width": 1024,
+        "rowOverflow": false
+      }
+    },
+    {
+      "name": "Stock details fit 1024",
+      "passed": true,
+      "details": {
+        "scroll": 848,
+        "width": 848
+      }
+    },
+    {
+      "name": "Scanner fits 1440",
+      "passed": true,
+      "details": {
+        "scroll": 1440,
+        "width": 1440,
+        "rowOverflow": false
+      }
+    },
+    {
+      "name": "Stock details fit 1440",
+      "passed": true,
+      "details": {
+        "scroll": 848,
+        "width": 848
+      }
+    },
+    {
+      "name": "Compact density preserves both five-stock lists",
+      "passed": true
+    },
+    {
+      "name": "Portable offline file mode works",
+      "passed": true
+    },
+    {
+      "name": "No runtime errors or failed asset requests",
+      "passed": true,
+      "details": {
+        "errors": [],
+        "failed": []
+      }
+    },
+    {
+      "name": "All local font families loaded",
+      "passed": true
+    }
+  ],
+  "errors": []
+}
