@@ -1,6 +1,6 @@
 # Market X-Ray — evidence core
 
-Slice 1 of Market X-Ray: typed, validated evidence records for Indian stocks, with honest wording for each. Synthetic data only. No network, adapters or UI yet.
+The Market X-Ray evidence core: typed, validated evidence records for Indian stocks, with honest wording for each, plus the slice 1b probe loader and Kite Connect login tooling. The core runs on synthetic data; no market data has been loaded and the new UI is not built. For the project overview and the next steps, see the repository [README](../README.md) and [HANDOFF.md](../HANDOFF.md).
 
 ## Start
 

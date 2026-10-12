@@ -5,7 +5,9 @@ Items deferred by the slice 1 review (PLAN_SLICE1.md). Ordered by when they are 
 ## Slice 1b — source feasibility probe (in progress)
 
 - **Done 2026-10-12:** documentation research for every source, checked claim by claim (PROBE_1B.md, `probe/evidence/`). The contract docs and source registry carry the findings. `probe/load.js` maps real files into slice 1 records and names any column that differs.
-- **Blocked on you:** choose a data route and an audience; download the NSE bulk deals, block deals and CM/F&O bhavcopy files yourself in a browser; approve the Upstox instrument file download (PROBE_1B.md, "Decisions needed").
+- **Decided 2026-10-12:** data route is Kite Connect. The Kite instrument list (`npm run kite:instruments`) replaces the Upstox file as the probe's master once `probe/map.js` learns its columns.
+- **Blocked on you:** add the Kite secret and redirect URL; decide the audience and storage; download the NSE bulk deals, block deals and CM/F&O bhavcopy files yourself in a browser (PROBE_1B.md, "Decisions needed").
+- **Next for code:** teach `probe/map.js` to read the Kite instrument list (tradingsymbol, tick_size in rupees, lot_size, expiry, instrument_type, segment) as the master.
 - **Then:** run `probe/load.js` on the files, fix the provisional column names it reports, and record the result in PROBE_1B.md and DATA_CONTRACT.md.
 - **Confirm in a browser:** NSE's terms of use and copyright page, the bulk and block column headers, the closing-auction and F&O hours, and whether F&O bhavcopy volume and open interest count contracts or shares.
 - **Done when:** one real disclosure row, one daily price row and one F&O row load through the slice 1 constructors as `observed` records, or the exact missing field or permission is recorded in DATA_CONTRACT.md.
@@ -35,3 +37,21 @@ Items deferred by the slice 1 review (PLAN_SLICE1.md). Ordered by when they are 
 - The rule that picks a `LiquiditySnapshot` level (the selector is explicit in slice 1).
 - Pre-index correction versions by `sourceEventId` before the full-universe scan, so `related` lookups stay linear.
 - **Priority:** P2. **Depends on:** slices 2–4.
+
+## Probe review follow-ups (minor)
+
+Twelve small items, merged from fourteen findings of the last probe review (2026-10-12). None changes a decision.
+
+- **SPEC.md §11 and PROBE_1B.md:** attribute storage terms per broker: Kite's ban on databases and permanent copies is documented; Upstox's general terms forbid storing, and whether they cover API data is inferred; Dhan's forbid harvesting, commercial use and public display, and say nothing about storage.
+- **SPEC.md §11 float rule:** cap the tolerance at the smaller of 1% of a tick and 0.5 paise, so whole-paise off-grid prices at ₹1 and ₹5 ticks are not snapped onto the grid; keep the raw float in the record's source reference.
+- **src/sources.js:** mark two remaining NSE limitations as reported (sector lists "current only"; holidays "come as circulars"), then regenerate DATA_CONTRACT.md.
+- **DATA_CONTRACT.md and PROBE_1B.md:** say the historical-order-data undertaking reportedly bars commercial and trading use and that which products it covers is unknown.
+- **probe/map.js, CM rows:** gate the cash Instrument on LastPric only; report an off-grid computed close (ClsPric) as a note, not a blocker.
+- **probe/map.js, masters:** warn or refuse a master fetched before the ~06:00 refresh on the 1st of a month.
+- **probe/map.js, F&O units:** treat a zero count as no lot-size evidence, and print CONTRADICTS only for a non-multiple when the declared unit is shares.
+- **probe/map.js, availability:** check each file's own time against its rows (bucket end, observedAt, publishedAt) before taking the later of it and the master time.
+- **probe/map.js, deals:** warn when a row's deal date differs from `--published-on`, and say the publication lag is an upper bound.
+- **probe/map.js, F&O fallback:** fall through only on master misses, stop on master-wide errors (tick_month), and attribute assumptions to the row that loaded.
+- **probe/load.js:** name unexpected columns for every file (summarised for the wide bhavcopy files), or document that only deal files get this.
+- **probe/load.js:** print "(the latest availability time loaded)" only when something loaded.
+

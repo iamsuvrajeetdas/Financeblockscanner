@@ -48,7 +48,7 @@ The contract can be filled, but not from free automated NSE access, and not with
 3. **Manual NSE files.** If you are comfortable with NSE's terms for your own use, download these yourself in a browser into an empty folder:
    - one day's bulk deals CSV and block deals CSV (NSE, Reports, Bulk and block deals);
    - the same day's CM and F&O UDiFF common bhavcopy zips (NSE, All Reports), unzipped.
-4. **Broker instrument master.** May I download Upstox's public instrument file, `NSE.json.gz` (1,927,076 bytes) from `https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz`, into an isolated folder? It supplies tick and lot sizes. It should be from the same month as the bhavcopy, because ticks are reportedly reviewed monthly.
+4. **Broker instrument master.** Superseded 2026-10-12: with Kite chosen, the Kite instrument list (`npm run kite:instruments`) becomes the master once the probe reads it. The original question was: may I download Upstox's public instrument file, `NSE.json.gz` (1,927,076 bytes) from `https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz`, into an isolated folder? It supplies tick and lot sizes. It should be from the same month as the bhavcopy, because ticks are reportedly reviewed monthly.
 5. **Confirm in a browser:** NSE's terms of use and copyright page; the bulk and block column headers; the closing-auction and F&O hours; and whether F&O bhavcopy volume and open interest count contracts or shares.
 
 ## How to run the probe once files exist
