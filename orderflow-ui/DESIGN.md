@@ -1,6 +1,6 @@
 # Market X-Ray — target UI design
 
-Revision 4.1 specification · 11 October 2026 · **Reviewed direction, not implemented.** This replaces the FIELD hierarchy as the next build target and adds price/volume history. The HTML/CSS/JS and screenshots in this folder still show FIELD v3. Previous design notes are preserved in Archive E of `../ORDERFLOW_KNOWLEDGE_BASE.md`.
+Revision 4.1 specification · 11 October 2026 · **Reviewed direction; slice 2 builds it on synthetic fixtures in `../market-xray/ui/` (12 October 2026).** This replaces the FIELD hierarchy as the next build target and adds price/volume history. The HTML/CSS/JS and screenshots in this folder still show FIELD v3. Previous design notes are preserved in Archive E of `../ORDERFLOW_KNOWLEDGE_BASE.md`.
 
 ## 1. The screen's job
 

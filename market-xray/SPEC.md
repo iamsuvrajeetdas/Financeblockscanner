@@ -26,6 +26,7 @@ Rule ids prefix test names, so a failing test points at its rule.
 | DEMO | `npm run demo` prints every fixture and never prints `Live`. |
 | KITE | Kite Connect tooling under `adapters/kite/` keeps the API key, secret and session token in `~/.config/market-xray` (outside the repository, mode 600) or the environment, never prints the secret or token, and makes read-only calls. The account holder logs in to Kite themselves. |
 | PROBE | Probe tooling under `probe/` reads a source file passed as a path, maps rows to constructor inputs, and reports each rejected row with its error code. It is research tooling, never imported by `src/`. |
+| UI | The slice 2 screen (`ui/`, section 12) shows only strings from its view model, inserted with `textContent`. Evidence wording comes from the display functions and `src/text.js`; `ui/copy.js` holds interface words only. Every row shows its primary record's `displayStatus` (in a synthetic setup, `Demo data` with that record's state, never `Live`), and a line under the header always says the setups are not qualified, not ranked and from no scan. A reported primary that is superseded or withdrawn at the screen time refuses the setup (`invalid_primary`). A missing kind reads `Unavailable · not loaded for this stock`, or `source not connected` when no source for it is connected; never zero. Each side shows at most five. `ui/` never reads the clock, and its Content-Security-Policy allows nothing beyond its own origin. |
 
 Further rules:
 
@@ -245,10 +246,11 @@ Correction fields are `sourceVersion` and `supersedesSourceVersion` (the source'
 | Partial coverage | slice 1 | partial state with counts |
 | Stale/disconnected | slice 1 | stale state with time |
 | No institutional match | slice 1 | `availabilityText`, connected sources only |
-| Chart-only | slice 1 | `Chart data only` |
+| Chart-only | slice 1 | `Chart data only`, shown on the row in slice 2 when a chart zone is the primary and no order-book or reported record exists |
 | Estimated profile | slice 1 | `Estimated from <resolution> bars` |
 | No futures coverage | slice 1 | `Futures context unavailable · <reason>` |
-| Loading | slice 2 | — |
+| Loading | slice 2 | static skeleton rows with no digits; a failed load replaces them with a visible error |
+| Search with no match | slice 2 | `No demo setups match "<query>"` and a clear-search button |
 | Sparse / pending history | slice 3 | — |
 | Live | slice 4 | wording exists; no observed source connected |
 | Fewer than five, No matches, Outside shortlist | slice 5 | — |
@@ -280,3 +282,23 @@ These rules come from the source documentation read in PROBE_1B.md. Slice 4 adap
 - **Deal disclosures.** NSE bulk and block prices map to `ambiguous`; publication is `inferred_end_of_day`; ids are derived and `correctionsLinkable` is false; re-fetch and compare, because rows can change after release.
 - **Tick schedules.** Broker masters carry only the current tick. Keep dated daily snapshots (Zerodha's docs recommend storing its daily instrument list; other brokers' terms restrict storage). Until then, a tick may be dated from the first day of its month, per NSE's reported monthly review, and applied only within that month.
 - **Access and storage.** NSE's website terms reportedly bar automated collection and require written permission to copy, and no personal-use permission was found. Adapters use broker APIs on the account holder's own account, or a licensed route. Broker terms bar databases or permanent copies of API content, history included, unless the broker permits it, so storing history needs written permission or a licence.
+
+## 12. Slice 2 screen
+
+`ui/` is a static page over the evidence core, on synthetic fixtures only (`PLAN_SLICE2.md`). Run `npm run ui` and open `http://127.0.0.1:4174/ui/`.
+
+| Module | Role |
+|---|---|
+| `ui/model.js` | `buildScreen({asOf, policy, registry, setups, query?})` and `buildDetail(setup, {asOf, policy, registry})` return deep-frozen plain objects of display strings. Browser-portable, no DOM, no clock. Throws `ContractError` for unknown or missing input keys, a non-record setup, a setup built after `asOf` (`time_order`), a reported primary superseded or withdrawn at `asOf` (`invalid_primary`), duplicate setup ids, or an observed setup under a fixture-mode registry (`bad_enum`). |
+| `ui/render.js` | `renderScreen(doc, screen)` and `renderDetail(doc, container, detail)` build DOM with `createElement` and `textContent` only. |
+| `ui/copy.js` | Interface words: headings, buttons, notes, section titles that are not evidence kinds, source display names. |
+| `ui/main.js`, `ui/boot.js` | The only modules that load fixtures; wiring for search, the phone focus buttons and the detail dialog; a visible error when the modules never start. |
+
+- **Rows.** Ticker; `Now` price with its time and any non-current state; the primary record's label, `formatLevel` of the setup's level styled by liveness (book observation, chart estimate, historical report), evidence line and `displayStatus`; `Chart data only` when it applies; the volume line. A volume ratio shows only while its context is current, always with its `as of` time; otherwise the row shows the context's state and the ratio stays in the detail. The row and every section show the same record of each kind: the primary when it is of that kind, else the first record, else the first `Unavailable` value.
+- **Sides.** Buying and selling are independent, in input order, at most five each. Search narrows both by ticker before the cap; the query is upper-cased, stripped of control, bidi and invisible characters, and capped at 40 characters. No capacity wording: "fewer than five" belongs to slice 5's gates.
+- **Demo wording.** Any synthetic setup makes the screen a demo: the header says `Demo data`, and counts, notes and the notice say demo. A screen of observed setups uses the same words without "demo". An absence inside a synthetic setup carries a `Demo data` chip.
+- **Detail.** The row's primary block unchanged; every priced record on the stock as its own labelled entry, sorted by exact price (Now, the primary, each zone, each report at its latest version; withdrawn reports add none; non-primary book levels stay in Visible orders); one section per evidence kind, titled with its slice 1 label (the order book shows an order-count column only when the source gave counts, and `not given` for a level without one); price chart and past comparisons unavailable until slices 3–4; qualification not evaluated.
+- **Formatting.** Prices, quantities and counts are formatted only by `src/text.js` (`formatLevel`, `formatRupees`, `formatQuantityText`, `formatCount`); the view model joins segments with ` · ` and adds interface words.
+- **Links.** A synthetic report's source link is shown as text. An observed one becomes a link, set in one function with `rel="noopener noreferrer"`.
+- **Page.** CSP `default-src 'none'` with scripts, styles, fonts and images from `'self'`, `connect-src 'none'` and Trusted Types required; local fonts only; text sizes in rem; nothing truncated.
+

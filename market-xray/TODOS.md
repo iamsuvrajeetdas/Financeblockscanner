@@ -12,12 +12,17 @@ Items deferred by the slice 1 review (PLAN_SLICE1.md). Ordered by when they are 
 - **Confirm in a browser:** NSE's terms of use and copyright page, the bulk and block column headers, the closing-auction and F&O hours, and whether F&O bhavcopy volume and open interest count contracts or shares.
 - **Done when:** one real disclosure row, one daily price row and one F&O row load through the slice 1 constructors as `observed` records, or the exact missing field or permission is recorded in DATA_CONTRACT.md.
 
-## Slice 2 — price-first UI on typed fixtures
+## Slice 2 — price-first UI on typed fixtures (done 2026-10-12)
 
-- Render `displayStatus` on every row, so synthetic data is marked per row, not only in the header.
-- Insert every display string with `textContent`, never as HTML.
-- Acceptance check: "Would I use this over my broker app plus a free bulk-deal screen?"
-- **Priority:** P1. **Depends on:** slice 1, slice 1b.
+- **Done:** `ui/` renders `displayStatus` on every row, inserts every string with `textContent`, keeps `Demo data` visible, and answers the acceptance check in STATUS.md (not yet). Plan and review amendments: PLAN_SLICE2.md; browser checks: `ui/VERIFICATION.md`.
+- **Deferred screen work, by owner:**
+  - Sector selector and sector strip, once sector records exist (slice 5). The strip reads unavailable today.
+  - "Outside current top five", fewer-than-five wording tied to real gates, and scan coverage counts (slice 5).
+  - Price chart with the labelled level and distance to it, once bar records exist (slice 4; distance rules in slice 5).
+  - Past comparisons with Last 5 / Last 10 (slice 3).
+  - Header freshness and `Live` once an observed source is connected (slice 4). The model already handles a live registry.
+- **Small follow-ups:** a browser check of the build-error path in `ui/main.js`; Safari and Firefox runs; a screen-reader pass.
+- **For slice 5:** a setup whose reported primary was corrected or withdrawn after it was built makes `buildScreen` throw `invalid_primary` for the whole screen. The scan must rebuild setups at each screen time, or exclude such a setup with a visible reason.
 
 ## Slice 4 — first real adapter
 

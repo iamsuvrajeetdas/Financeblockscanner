@@ -253,22 +253,52 @@ export const missing = Object.freeze({
   TATASTEEL_FUTURES: unavailable('InstrumentContext', 'no_contract_in_source', { provenance: 'synthetic', registry: SOURCE_REGISTRY }),
 });
 
+const setup = (input) => makeSetupCandidate({ asOf: FIXTURE_AS_OF, ruleVersion: 'fixture-0 (no gate logic)', sourceId: 'fixture', ...input });
+
+// Setups in display order. No gate or ranking logic exists yet (slice 5); these only
+// exercise each kind of primary level and each evidence state on the slice 2 screen.
 export const candidates = Object.freeze({
   // Buying setup whose primary level is the observed bid at 686.40.
-  HINDALCO_BUYING: makeSetupCandidate({
+  HINDALCO_BUYING: setup({
     id: 'fx-setup-hindalco-buying', instrument: I.HINDALCO, direction: 'buying',
-    evidence: [snapshots.HINDALCO, zones.HINDALCO, reports.HINDALCO_BUY, volume.HINDALCO, quotes.HINDALCO, futures.HINDALCO],
+    evidence: [snapshots.HINDALCO, zones.HINDALCO, reports.HINDALCO_BUY, volume.HINDALCO, quotes.HINDALCO, futures.HINDALCO, profiles.HINDALCO_EXACT],
     primary: { recordId: 'fx-depth-hindalco', selector: { side: 'bid', index: 4 } },
     related: relatedFor(reports.HINDALCO_BUY), reasonCodes: ['volume_above_usual', 'near_level'],
-    asOf: FIXTURE_AS_OF, ruleVersion: 'fixture-0 (no gate logic)', sourceId: 'fixture',
   }),
-  // Selling setup whose primary level is a historical reported sell.
-  TATASTEEL_SELLING: makeSetupCandidate({
+  // Selling setup whose primary level is a historical reported sell; its depth and volume are stale.
+  TATASTEEL_SELLING: setup({
     id: 'fx-setup-tatasteel-selling', instrument: I.TATASTEEL, direction: 'selling',
-    evidence: [reports.TATASTEEL_SELL, zones.TATASTEEL, quotes.TATASTEEL],
+    evidence: [reports.TATASTEEL_SELL, zones.TATASTEEL, quotes.TATASTEEL, snapshots.TATASTEEL, volume.TATASTEEL, profiles.TATASTEEL_ESTIMATED, missing.TATASTEEL_FUTURES],
     primary: { recordId: 'fx-report-tatasteel-sell' },
     related: relatedFor(reports.TATASTEEL_SELL), reasonCodes: ['fixture_placeholder'],
-    asOf: FIXTURE_AS_OF, ruleVersion: 'fixture-0 (no gate logic)', sourceId: 'fixture',
+  }),
+  // Buying setup whose primary level is a chart zone; its reported buy was corrected (version 2).
+  HDFCBANK_BUYING: setup({
+    id: 'fx-setup-hdfcbank-buying', instrument: I.HDFCBANK, direction: 'buying',
+    evidence: [zones.HDFCBANK, reports.HDFCBANK_V2, quotes.HDFCBANK],
+    primary: { recordId: 'fx-zone-hdfcbank' },
+    related: relatedFor(reports.HDFCBANK_V2), reasonCodes: ['fixture_placeholder'],
+  }),
+  // Chart data only: no visible orders and no matching report for this stock.
+  ITC_BUYING: setup({
+    id: 'fx-setup-itc-buying', instrument: I.ITC, direction: 'buying',
+    evidence: [zones.ITC, quotes.ITC, missing.ITC_DEPTH, missing.ITC_REPORTS],
+    primary: { recordId: 'fx-zone-itc' },
+    related: [], reasonCodes: ['fixture_placeholder'],
+  }),
+  // Buying setup on the bid at an upper circuit, where the sell side is genuinely empty.
+  JSWSTEEL_BUYING: setup({
+    id: 'fx-setup-jswsteel-buying', instrument: I.JSWSTEEL, direction: 'buying',
+    evidence: [snapshots.JSWSTEEL, quotes.JSWSTEEL],
+    primary: { recordId: 'fx-depth-jswsteel-circuit', selector: { side: 'bid', index: 0 } },
+    related: [], reasonCodes: ['fixture_placeholder'],
+  }),
+  // Selling setup on an ask level from a side the source truncated (partial coverage).
+  INFY_SELLING: setup({
+    id: 'fx-setup-infy-selling', instrument: I.INFY, direction: 'selling',
+    evidence: [snapshots.INFY, zones.INFY, reports.INFY_SIDELESS, volume.INFY, quotes.INFY, profiles.INFY_PARTIAL],
+    primary: { recordId: 'fx-depth-infy', selector: { side: 'ask', index: 2 } },
+    related: relatedFor(reports.INFY_SIDELESS), reasonCodes: ['fixture_placeholder'],
   }),
 });
 

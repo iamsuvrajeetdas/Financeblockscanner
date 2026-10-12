@@ -8,10 +8,10 @@ A read-only scanner for Indian stocks (NSE) that shows exact price levels and ke
 
 | Part | State |
 |---|---|
-| Evidence contract and typed core (slice 1) | Built and tested on synthetic data: 191 tests pass in three time zones |
+| Evidence contract and typed core (slice 1) | Built and tested on synthetic data |
 | Source feasibility probe (slice 1b) | Documentation research done; loading real rows waits on downloads and decisions ([PROBE_1B.md](market-xray/PROBE_1B.md)) |
 | Kite Connect tooling | Login, session, account check and instrument-list download built; the Kite app is the free Personal type, so no market data yet |
-| New UI (slice 2) | Not built. The old FIELD v3 prototype in `orderflow-ui/` runs on synthetic data only |
+| Price-first UI (slice 2) | Built on synthetic demo setups in `market-xray/ui/`; 230 tests pass in three time zones with slices 1 and 2. The old FIELD v3 prototype stays in `orderflow-ui/` as a reference |
 | History engine, real adapters, scan (slices 3–5) | Specified, not built |
 
 No real market data has been loaded, no historical outcomes have been calculated, and nothing has been purchased, deployed or traded.
@@ -24,9 +24,10 @@ Needs Node 22 or later. No dependencies, no install step. Scripts are POSIX-only
 cd market-xray
 npm test
 npm run demo
+npm run ui
 ```
 
-`npm test` runs every test under UTC, New York and St John's time. `npm run demo` prints each synthetic fixture as it would read on screen.
+`npm test` runs every test under UTC, New York and St John's time. `npm run demo` prints each synthetic fixture as it would read on screen. `npm run ui` serves the slice 2 screen at `http://127.0.0.1:4174/ui/` (stop it with Ctrl-C); it does not load from `file://`.
 
 To look at the old prototype, serve `orderflow-ui/` over HTTP (ES modules do not load from `file://`) and open the page, for example:
 
@@ -57,6 +58,7 @@ Kite tokens expire at 06:00 IST every day, so log in each morning. Quotes, depth
 | [HANDOFF.md](HANDOFF.md) | Handover for the next session: state, decisions pending, next steps, rules |
 | `market-xray/` | The product code: evidence core (`src/`), tests, probe loader (`probe/`), Kite tooling (`adapters/kite/`) |
 | `market-xray/STATUS.md`, `SPEC.md`, `DATA_CONTRACT.md` | What exists; rules and public API; records, sources and claims |
-| `market-xray/PROBE_1B.md`, `TODOS.md`, `PLAN_SLICE1.md` | Source findings; deferred work by slice; the reviewed plan |
-| `orderflow-ui/` | The FIELD v3 prototype and `DESIGN.md`, the target UI spec for slice 2 |
+| `market-xray/PROBE_1B.md`, `TODOS.md`, `PLAN_SLICE1.md`, `PLAN_SLICE2.md` | Source findings; deferred work by slice; the reviewed plans |
+| `market-xray/ui/` | The slice 2 screen: view model, renderer, page, fonts, `VERIFICATION.md` and screenshots |
+| `orderflow-ui/` | The FIELD v3 prototype and `DESIGN.md`, the target UI spec |
 | `CLAUDE_BUILD_HANDOFF.md`, `MARKET_XRAY_*.md`, `ORDERFLOW_KNOWLEDGE_BASE.md` | The original product handoff, fundamentals, review and knowledge base |

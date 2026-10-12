@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0B110E">
+  <meta name="referrer" content="no-referrer">
+  <title>Market X-Ray</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="boot.js" defer></script>
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <h1 class="wordmark">Market X-Ray</h1>
+      <p class="feed-status" id="feed-status" aria-live="polite">Loading demo data</p>
+    </div>
+    <p class="notice" id="notice"></p>
+  </header>
+
+  <main class="page" id="page" data-focus="both" aria-busy="true">
+    <div class="load-error" id="load-error" role="alert" hidden></div>
+
+    <div class="controls">
+      <div class="search" role="search">
+        <label class="search-label" for="search-input">Search stock</label>
+        <input class="search-input" id="search-input" type="search" autocomplete="off" spellcheck="false" maxlength="40" placeholder="Ticker" disabled>
+      </div>
+      <details class="coverage" id="coverage">
+        <summary class="coverage-summary" id="coverage-summary">Coverage</summary>
+        <div class="coverage-body" id="coverage-body"></div>
+      </details>
+    </div>
+
+    <div class="focus" role="group" aria-label="Show lists">
+      <button class="focus-button" type="button" data-focus-value="both" aria-pressed="true">Both</button>
+      <button class="focus-button" type="button" data-focus-value="buying" aria-pressed="false">Buying</button>
+      <button class="focus-button" type="button" data-focus-value="selling" aria-pressed="false">Selling</button>
+    </div>
+
+    <div class="sides">
+      <section class="side side-buying" id="side-buying" aria-labelledby="side-buying-heading">
+        <h2 class="side-heading" id="side-buying-heading"><span class="side-arrow" aria-hidden="true">↑</span> <span class="side-name">Buying</span></h2>
+        <ul class="rows" id="rows-buying">
+          <li class="row skeleton" aria-hidden="true"><span class="sk sk-line"></span><span class="sk sk-level"></span><span class="sk sk-line"></span></li>
+          <li class="row skeleton" aria-hidden="true"><span class="sk sk-line"></span><span class="sk sk-level"></span><span class="sk sk-line"></span></li>
+          <li class="row skeleton" aria-hidden="true"><span class="sk sk-line"></span><span class="sk sk-level"></span><span class="sk sk-line"></span></li>
+        </ul>
+        <p class="side-note" id="note-buying" hidden></p>
+      </section>
+      <section class="side side-selling" id="side-selling" aria-labelledby="side-selling-heading">
+        <h2 class="side-heading" id="side-selling-heading"><span class="side-arrow" aria-hidden="true">↓</span> <span class="side-name">Selling</span></h2>
+        <ul class="rows" id="rows-selling">
+          <li class="row skeleton" aria-hidden="true"><span class="sk sk-line"></span><span class="sk sk-level"></span><span class="sk sk-line"></span></li>
+          <li class="row skeleton" aria-hidden="true"><span class="sk sk-line"></span><span class="sk sk-level"></span><span class="sk sk-line"></span></li>
+          <li class="row skeleton" aria-hidden="true"><span class="sk sk-line"></span><span class="sk sk-level"></span><span class="sk sk-line"></span></li>
+        </ul>
+        <p class="side-note" id="note-selling" hidden></p>
+      </section>
+    </div>
+
+    <section class="sectors" aria-labelledby="sectors-heading">
+      <h2 class="sectors-heading" id="sectors-heading">Sectors</h2>
+      <p class="sectors-text" id="sectors-text"></p>
+    </section>
+
+    <noscript><p class="load-error">Market X-Ray needs JavaScript to build this screen.</p></noscript>
+  </main>
+
+  <dialog class="detail" id="detail" aria-labelledby="detail-title">
+    <div class="detail-inner" id="detail-inner"></div>
+  </dialog>
+</body>
+</html>

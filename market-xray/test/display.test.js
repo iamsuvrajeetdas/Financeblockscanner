@@ -247,3 +247,10 @@ test('DISP-25 a fixture "no match" built without an explicit provenance still sa
   const fx = unavailable('InstitutionalActivity', 'no_match', { registry: SOURCE_REGISTRY });
   assert.equal(status(fx), 'Demo data · Unavailable · no matching report');
 });
+
+test('DISP-26 every reason code has its own wording', async () => {
+  const { REASON_CODES } = await import('../src/codes.js');
+  const { REASON_TEXT } = await import('../src/text.js');
+  for (const code of REASON_CODES) assert.ok(typeof REASON_TEXT[code] === 'string' && REASON_TEXT[code] !== code, `${code} has no wording`);
+  assert.deepEqual(Object.keys(REASON_TEXT).sort(), [...REASON_CODES].sort());
+});

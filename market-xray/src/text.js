@@ -80,6 +80,7 @@ export const REASON_TEXT = Object.freeze({
   reported_history: 'reported history',
   profile_window: 'past profile window',
   contract_expired: 'contract expired',
+  not_loaded: 'not loaded for this stock',
 });
 
 export function reasonText(code) {

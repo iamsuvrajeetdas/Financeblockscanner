@@ -13,6 +13,7 @@
     "test:ny": "TZ=America/New_York node --test \"test/**/*.test.js\"",
     "test:nf": "TZ=America/St_Johns node --test \"test/**/*.test.js\"",
     "demo": "node examples/print-fixtures.js",
+    "ui": "python3 -m http.server 4174 --bind 127.0.0.1",
     "kite:login": "node adapters/kite/login.js",
     "kite:check": "node adapters/kite/check.js",
     "kite:instruments": "node adapters/kite/instruments.js"

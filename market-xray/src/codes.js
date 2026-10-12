@@ -63,6 +63,7 @@ export const REASON_CODES = Object.freeze([
   'reported_history',
   'profile_window',
   'contract_expired',
+  'not_loaded',
 ]);
 
 /** Reasons that claim a source answered. They can only be built for a connected source. */
