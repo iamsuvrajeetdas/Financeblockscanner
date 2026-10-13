@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+// Morning Kite login for a scheduled job. At 07:45 IST on weekdays launchd runs this
+// script: if today's Kite session is missing it starts the login helper (waiting until
+// 11:00 IST), opens the Kite login page in the browser, shows a Mac notification and
+// sends an iMessage to the user's own phone. After the user logs in on this Mac, it saves
+// the session and refreshes the instrument lists (and the universe, when built). The
+// login itself is always done by the user; this script never sees a password or TOTP,
+// and never prints the API secret, the access token or the login link.
+//   node adapters/kite/morning.js            the scheduled run
+//   node adapters/kite/morning.js --setup    save the iMessage address and send a test
+//   node adapters/kite/morning.js --install  install the 07:45 weekday launchd job
+//   node adapters/kite/morning.js --uninstall
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, unlinkSync, appendFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, requireSecret, loginUrl, sessionFile, configDir, parseEnv } from './config.js';
+import { exchangeRequestToken, saveSession, sessionRecord, loadSession } from './session.js';
+import { startCallbackServer } from './login.js';
+
+export const JOB_LABEL = 'in.marketxray.kite-morning';
+export const SCHEDULE = Object.freeze({ hour: 7, minute: 45, weekdays: Object.freeze([1, 2, 3, 4, 5]) });
+/** The helper waits for the login until this IST time, and at least MIN_WAIT_MS. */
+export const DEADLINE_IST = Object.freeze({ hour: 11, minute: 0 });
+export const MIN_WAIT_MS = 30 * 60 * 1000;
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+export const MESSAGES = Object.freeze({
+  title: 'Market X-Ray',
+  waiting: 'Kite login is waiting on your Mac. The login page is open in your browser; log in there by 11:00.',
+  phoneWaiting: 'Market X-Ray: Kite login is waiting on your Mac. Log in on the Mac (the page is open in the browser) by 11:00 IST.',
+  done: 'Kite login done. Morning refresh finished.',
+  refreshFailed: 'Kite login done, but the morning refresh had a problem. See ~/Library/Logs/market-xray.',
+  timeout: 'Kite login was not completed by 11:00. Run npm run kite:login when you are at the Mac.',
+  busy: 'A Kite login helper is already running on port 8765.',
+  test: 'Market X-Ray test: morning Kite login reminders will arrive like this at 7:45 IST on weekdays.',
+});
+
+// Messages can answer "AppleEvent handler failed" while it is starting or busy, so the
+// script launches it, waits, and retries the send a few times before giving up.
+const MESSAGES_SCRIPT = [
+  'on run argv',
+  'set theHandle to item 1 of argv',
+  'set theText to item 2 of argv',
+  'tell application "Messages" to launch',
+  'delay 2',
+  'repeat with attempt from 1 to 5',
+  'try',
+  'tell application "Messages"',
+  'set theService to 1st account whose service type = iMessage',
+  'send theText to participant theHandle of theService',
+  'end tell',
+  'return "sent on attempt " & attempt',
+  'on error errMsg number errNum',
+  'if attempt = 5 then error errMsg number errNum',
+  'delay 3',
+  'end try',
+  'end repeat',
+  'end run',
+];
+const NOTIFY_SCRIPT = ['on run argv', 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"', 'end run'];
+
+/** osascript arguments that pass values as argv, so no text is ever spliced into the script. */
+export function osascriptArgs(lines, values) {
+  return [...lines.flatMap((line) => ['-e', line]), ...values];
+}
+
+/** Milliseconds to wait for the login: until DEADLINE_IST today, and at least MIN_WAIT_MS. */
+export function waitMsUntilDeadline(nowMs, deadline = DEADLINE_IST) {
+  const istNow = nowMs + IST_OFFSET_MS;
+  const istMidnight = istNow - (istNow % 86400000);
+  const deadlineMs = istMidnight + (deadline.hour * 60 + deadline.minute) * 60000 - IST_OFFSET_MS;
+  return Math.max(MIN_WAIT_MS, deadlineMs - nowMs);
+}
+
+/** The IST calendar date of an instant, YYYY-MM-DD. */
+export function istDateOf(ms) {
+  return new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/** True when the saved session is valid now and was created on today's IST date. */
+export function hasTodaysSession(loaded, nowMs) {
+  if (!loaded.ok) return false;
+  const created = Date.parse(loaded.session.loginTime ?? '');
+  return Number.isFinite(created) && istDateOf(created) === istDateOf(nowMs);
+}
+
+/** An iMessage address: a phone number with country code, or an email address (Apple ID). */
+export function checkHandle(value) {
+  const text = String(value ?? '').trim();
+  const phone = text.replace(/[\s()-]/g, '');
+  if (/^\+[1-9][0-9]{7,14}$/.test(phone)) return { ok: true, handle: phone };
+  // A plain 10-digit Indian mobile number gets the +91 country code.
+  if (/^[6-9][0-9]{9}$/.test(phone)) return { ok: true, handle: `+91${phone}` };
+  if (/^[^\s@]{1,64}@[^\s@]{1,253}\.[A-Za-z]{2,}$/.test(text)) return { ok: true, handle: text };
+  return { ok: false, problem: 'use a mobile number (10 digits, or with its country code such as +91 98765 43210) or the email address of your Apple ID' };
+}
+
+const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * The launchd property list for the weekday 07:45 job. The job opens a Terminal window
+ * that runs the morning script: macOS lets a visible app (Terminal, once allowed) control
+ * Messages, but blocks the same from a background job.
+ */
+export function plistXml({ programArguments, workingDirectory, logDir, pathDirs = [] }) {
+  const intervals = SCHEDULE.weekdays.map((day) => `    <dict><key>Weekday</key><integer>${day}</integer><key>Hour</key><integer>${SCHEDULE.hour}</integer><key>Minute</key><integer>${SCHEDULE.minute}</integer></dict>`).join('\n');
+  const args = programArguments.map((a) => `    <string>${xml(a)}</string>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${xml(JOB_LABEL)}</string>
+  <key>ProgramArguments</key>
+  <array>
+${args}
+  </array>
+  <key>WorkingDirectory</key><string>${xml(workingDirectory)}</string>
+  <key>StartCalendarInterval</key>
+  <array>
+${intervals}
+  </array>
+  <key>StandardOutPath</key><string>${xml(join(logDir, 'morning.out.log'))}</string>
+  <key>StandardErrorPath</key><string>${xml(join(logDir, 'morning.err.log'))}</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>${xml([...pathDirs, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'))}</string></dict>
+</dict>
+</plist>
+`;
+}
+
+const sh = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+
+/** The .command file Terminal runs: change to the product folder, run the morning script. */
+export function commandFileText({ node, repoDir, extraArgs = [] }) {
+  return ['#!/bin/zsh', `cd ${sh(repoDir)} || exit 1`, [sh(node), sh('adapters/kite/morning.js'), ...extraArgs.map(sh)].join(' '),
+    'echo', "echo 'Market X-Ray morning job finished. You can close this window.'", ''].join('\n');
+}
+
+// ---------------------------------------------------------------- side effects
+
+const run = (file, args, options = {}) => new Promise((resolveRun) => {
+  execFile(file, args, { timeout: options.timeoutMs ?? 120000, cwd: options.cwd }, (error, stdout, stderr) => {
+    resolveRun({ ok: !error, code: error ? (error.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
+  });
+});
+
+const notifyFile = (env) => join(configDir(env), 'notify.env');
+const logDirOf = () => join(homedir(), 'Library', 'Logs', 'market-xray');
+
+function log(line) {
+  const dir = logDirOf();
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(join(dir, 'morning.log'), `${new Date().toISOString()} ${line}\n`);
+  console.log(line);
+}
+
+async function macNotify(text) {
+  return run('osascript', osascriptArgs(NOTIFY_SCRIPT, [MESSAGES.title, text]));
+}
+
+async function phoneNotify(env, text) {
+  const file = notifyFile(env);
+  if (!existsSync(file)) return { ok: false, stderr: 'no notify.env: run node adapters/kite/morning.js --setup' };
+  const handle = parseEnv(readFileSync(file, 'utf8')).IMESSAGE_TO;
+  const checked = checkHandle(handle);
+  if (!checked.ok) return { ok: false, stderr: `notify.env IMESSAGE_TO is not valid: ${checked.problem}` };
+  return run('osascript', osascriptArgs(MESSAGES_SCRIPT, [checked.handle, text]));
+}
+
+async function refresh(repoDir) {
+  const steps = [['instruments', ['adapters/kite/instruments.js']]];
+  if (existsSync(join(repoDir, 'adapters/kite/build-universe.js'))) steps.push(['universe', ['adapters/kite/build-universe.js']]);
+  let ok = true;
+  for (const [name, args] of steps) {
+    const result = await run(process.execPath, args, { cwd: repoDir, timeoutMs: 600000 });
+    log(`refresh ${name}: ${result.ok ? 'ok' : `failed (exit ${result.code})`}`);
+    for (const line of `${result.stdout}\n${result.stderr}`.split('\n').filter(Boolean).slice(-6)) log(`  ${line}`);
+    ok &&= result.ok;
+  }
+  return ok;
+}
+
+async function scheduledRun({ env = process.env } = {}) {
+  const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const now = Date.now();
+  const loaded = loadSession(sessionFile(env), now);
+  if (hasTodaysSession(loaded, now)) {
+    log('Kite session for today already exists; refreshing only.');
+    const ok = await refresh(repoDir);
+    if (!ok) await macNotify(MESSAGES.refreshFailed);
+    return;
+  }
+  const config = loadConfig(env);
+  const secret = requireSecret(config);
+  let server;
+  try {
+    server = await startCallbackServer({
+      port: config.port,
+      timeoutMs: waitMsUntilDeadline(now),
+      onRequestToken: async (requestToken) => {
+        const result = await exchangeRequestToken({ apiKey: config.apiKey, apiSecret: secret, requestToken });
+        const record = sessionRecord(result, Date.now());
+        saveSession(sessionFile(env), record);
+        return `Logged in to Kite. Session valid until ${record.expiresAt}.`;
+      },
+    });
+  } catch (error) {
+    log(`login helper not started: ${error.code === 'EADDRINUSE' ? 'port in use' : error.message}`);
+    await macNotify(MESSAGES.busy);
+    return;
+  }
+  await run('open', [loginUrl(config.apiKey)]);
+  await macNotify(MESSAGES.waiting);
+  const phone = await phoneNotify(env, MESSAGES.phoneWaiting);
+  log(`waiting for the Kite login; phone message ${phone.ok ? 'sent' : `not sent (exit ${phone.code}: ${(phone.stderr || phone.stdout).trim().slice(0, 200)})`}`);
+  try {
+    const text = await server.done;
+    log(text);
+  } catch (error) {
+    log(`login not completed: ${error.message}`);
+    await macNotify(MESSAGES.timeout);
+    return;
+  }
+  const ok = await refresh(repoDir);
+  await macNotify(ok ? MESSAGES.done : MESSAGES.refreshFailed);
+}
+
+async function setup({ env = process.env } = {}) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const ask = (q) => new Promise((r) => rl.question(q, r));
+  let checked;
+  for (;;) {
+    checked = checkHandle(await ask('Send iMessage reminders to (your phone number with country code, or your Apple ID email): '));
+    if (checked.ok) break;
+    console.log(`  ${checked.problem}`);
+  }
+  rl.close();
+  const file = notifyFile(env);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, `# Market X-Ray reminders. Private, outside the repository.\nIMESSAGE_TO=${checked.handle}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  console.log(`Saved to ${file}. Sending a test Mac notification and iMessage now; if macOS asks to allow control of Messages, click Allow.`);
+  const mac = await macNotify(MESSAGES.test);
+  const phone = await phoneNotify(env, MESSAGES.test);
+  console.log(`Mac notification: ${mac.ok ? 'sent' : `failed: ${mac.stderr.trim()}`}`);
+  console.log(`iMessage: ${phone.ok ? 'sent (check your phone)' : `failed: ${phone.stderr.trim()}`}`);
+}
+
+const supportDir = () => join(homedir(), 'Library', 'Application Support', 'market-xray');
+
+/** Write a .command file for Terminal and return its path. */
+function writeCommand(name, extraArgs = []) {
+  const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  mkdirSync(supportDir(), { recursive: true, mode: 0o700 });
+  const file = join(supportDir(), name);
+  writeFileSync(file, commandFileText({ node: process.execPath, repoDir, extraArgs }), { mode: 0o700 });
+  chmodSync(file, 0o700);
+  return file;
+}
+
+async function install() {
+  const uid = process.getuid();
+  const plistPath = join(homedir(), 'Library', 'LaunchAgents', `${JOB_LABEL}.plist`);
+  const logDir = logDirOf();
+  mkdirSync(logDir, { recursive: true });
+  const command = writeCommand('kite-morning.command');
+  writeFileSync(plistPath, plistXml({ programArguments: ['/usr/bin/open', '-a', 'Terminal', command], workingDirectory: supportDir(), logDir }));
+  await run('launchctl', ['bootout', `gui/${uid}`, plistPath]);
+  const loaded = await run('launchctl', ['bootstrap', `gui/${uid}`, plistPath]);
+  console.log(loaded.ok
+    ? `Installed ${plistPath}: weekdays at ${SCHEDULE.hour}:${String(SCHEDULE.minute).padStart(2, '0')} local time. Logs in ${logDir}.`
+    : `launchctl bootstrap failed: ${loaded.stderr.trim()}`);
+}
+
+async function uninstall() {
+  const uid = process.getuid();
+  const plistPath = join(homedir(), 'Library', 'LaunchAgents', `${JOB_LABEL}.plist`);
+  await run('launchctl', ['bootout', `gui/${uid}`, plistPath]);
+  if (existsSync(plistPath)) unlinkSync(plistPath);
+  for (const name of ['kite-morning.command', 'kite-morning-test.command']) {
+    const file = join(supportDir(), name);
+    if (existsSync(file)) unlinkSync(file);
+  }
+  console.log(`Removed ${JOB_LABEL}.`);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const flag = process.argv[2];
+  const action = { '--setup': setup, '--install': install, '--uninstall': uninstall,
+    // Opens Terminal running --test-notify, the same path the scheduled job takes.
+    '--test-terminal': async () => { await run('open', ['-a', 'Terminal', writeCommand('kite-morning-test.command', ['--test-notify'])]); console.log('Opened Terminal for the test.'); },
+    '--test-notify': async () => {
+    const mac = await macNotify(MESSAGES.test);
+    const phone = await phoneNotify(process.env, MESSAGES.test);
+    log(`test: Mac ${mac.ok ? 'sent' : `failed (exit ${mac.code}: ${mac.stderr.trim().slice(0, 160)})`}, iMessage ${phone.ok ? 'sent' : `failed (exit ${phone.code}: ${(phone.stderr || phone.stdout).trim().slice(0, 200)})`}`);
+  } }[flag] ?? scheduledRun;
+  action().catch((error) => { log(`morning job error: ${error.message}`); process.exitCode = 1; });
+}

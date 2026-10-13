@@ -2,6 +2,7 @@
 // (ui/model.js) or ui/copy.js and is inserted with textContent; nothing here parses
 // HTML. Rendering holds no evidence rules: it only places what the model decided.
 import { COPY } from './copy.js';
+import { historyBody } from './history-render.js';
 
 function el(doc, tag, className, text) {
   const node = doc.createElement(tag);
@@ -224,6 +225,7 @@ function sectionNode(doc, section) {
     node.append(missing);
   }
   if (section.sides) node.append(ordersBody(doc, section));
+  if (section.history) node.append(historyBody(doc, section.history));
   for (const item of section.items ?? []) node.append(itemNode(doc, item));
   for (const line of section.lines ?? []) node.append(el(doc, 'p', '', line));
   return node;

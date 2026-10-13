@@ -7,14 +7,20 @@ import { expectCode } from './_support/date-guard.js';
 
 const LIVE = makeSourceRegistry({ mode: 'live' });
 
-test('SRC-1 only the synthetic fixture source is connected; every provider is unverified', () => {
+test('SRC-1 only the synthetic fixture source is connected; every provider is unverified except the Kite instrument list', () => {
   assert.equal(SOURCE_REGISTRY.mode, 'fixture');
   assert.deepEqual(SOURCE_IDS, ['fixture', 'daily-bars', 'intraday-bars', 'depth', 'quotes', 'trade-level-volume', 'institutional-disclosures',
-    'participant-classification', 'instrument-master', 'futures-eod', 'sector-membership', 'trading-calendar', 'corporate-actions']);
+    'participant-classification', 'instrument-master', 'futures-eod', 'sector-membership', 'trading-calendar', 'corporate-actions', 'futures-quotes']);
+  const verified = [];
   for (const s of SOURCE_REGISTRY.sources) {
     assert.equal(s.connection, s.id === 'fixture' ? 'synthetic' : 'not_connected', s.id);
-    for (const c of s.candidates) assert.equal(c.verification, 'unverified', `${s.id}: ${c.name}`);
+    for (const c of s.candidates) {
+      const expected = s.id === 'instrument-master' && c.name === 'Kite Connect instrument list' ? 'verified' : 'unverified';
+      assert.equal(c.verification, expected, `${s.id}: ${c.name}`);
+      if (c.verification === 'verified') verified.push(`${s.id}/${c.name}`);
+    }
   }
+  assert.deepEqual(verified, ['instrument-master/Kite Connect instrument list'], 'exactly one verified provider');
   assert.ok(isRegistered(SOURCE_REGISTRY));
   assert.ok(Object.isFrozen(SOURCE_REGISTRY.sources[0]));
 });
@@ -102,4 +108,20 @@ test('SRC-9 a kind with two documented sources counts as connected when either i
   assert.ok(unavailable('ChartZone', 'no_data_for_instrument', { registry: intraday }));
   const mixed = makeSourceRegistry({ mode: 'live', connections: { 'daily-bars': 'synthetic', 'intraday-bars': 'observed' } });
   assert.equal(sourceConnectionFor('VolumeContext', mixed), 'observed', 'the strongest connection wins');
+});
+
+test('SRC-10 futures-quotes answers for futures context, and connectionFor takes the strongest source', () => {
+  const quotesOnly = makeSourceRegistry({ mode: 'live', connections: { 'futures-quotes': 'observed' } });
+  assert.equal(connectionFor('futures', quotesOnly), 'observed');
+  assert.equal(sourceConnectionFor('InstrumentContext', quotesOnly), 'observed');
+  assert.equal(availabilityText('futures', 'no_contract_in_source', quotesOnly), 'Futures context unavailable · no contract in source');
+  const eodSynthetic = makeSourceRegistry({ mode: 'live', connections: { 'futures-eod': 'synthetic', 'futures-quotes': 'observed' } });
+  assert.equal(connectionFor('futures', eodSynthetic), 'observed', 'observed outranks synthetic');
+  assert.equal(connectionFor('futures', makeSourceRegistry({ mode: 'live', connections: { 'futures-eod': 'synthetic' } })), 'synthetic');
+  assert.equal(connectionFor('futures', LIVE), 'not_connected');
+  assert.equal(connectionFor('futures', SOURCE_REGISTRY), 'synthetic', 'fixture mode stays synthetic');
+  for (const kind of ['DailyBarSeries', 'PriceVolumeEvent', 'HistoricalMatchSet', 'EventOutcome']) {
+    assert.equal(sourceConnectionFor(kind, makeSourceRegistry({ mode: 'live', connections: { 'daily-bars': 'observed' } })), 'observed', kind);
+    assert.equal(sourceConnectionFor(kind, LIVE), 'not_connected', kind);
+  }
 });

@@ -2,23 +2,24 @@
 // and never the real key, secret or session.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, utimesSync, rmSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { parseEnv, loadConfig, requireSecret, loginUrl, redirectUrl, configFile, sessionFile } from '../adapters/kite/config.js';
+import { parseEnv, loadConfig, requireSecret, loginUrl, redirectUrl, configDir, configFile, sessionFile } from '../adapters/kite/config.js';
 import { checksum, sessionExpiry, exchangeRequestToken, saveSession, loadSession, sessionRecord, kiteGet } from '../adapters/kite/session.js';
 import { startCallbackServer, main as loginMain } from '../adapters/kite/login.js';
 import { describeQuoteAccess, main as checkMain } from '../adapters/kite/check.js';
 import { checkInstrumentCsv, main as instrumentsMain, KITE_INSTRUMENT_COLUMNS } from '../adapters/kite/instruments.js';
 import { parseInstant } from '../src/time.js';
+import { NSE_ROWS, NFO_ROWS, csvOf, withRow, sha256, isPendingCode } from './_support/kite-lists.js';
 
 const KEY = 'testkey0000abcd';
 const SECRET = 'testsecret0000xyz';
 const tempEnv = (fileText) => {
   const dir = mkdtempSync(join(tmpdir(), 'mx-kite-'));
   const env = { MARKET_XRAY_CONFIG_DIR: dir };
-  if (fileText !== undefined) writeFileSync(configFile(env), fileText);
+  if (fileText !== undefined) writeFileSync(configFile(env), fileText, { mode: 0o600 });
   return { dir, env };
 };
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
@@ -131,19 +132,95 @@ test('KITE-7 the account check reports whether this app type can read market dat
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('KITE-8 the instrument list is checked against the documented columns and saved dated', async () => {
-  const { dir, env } = tempEnv(`KITE_API_KEY=${KEY}\n`);
+test('KITE-8 the instrument lists are saved per exchange and validity date, never overwritten, token never printed', async () => {
+  const TOKEN = 'secret-token-value-kite8';
+  const { dir, env } = tempEnv(`KITE_API_KEY=${KEY}\nKITE_API_SECRET=${SECRET}\n`);
   try {
     const login = parseInstant('2026-10-12T10:00:00+05:30');
-    saveSession(sessionFile(env), sessionRecord({ accessToken: 'tok', userId: 'AB1234', userName: 'Test User' }, login));
-    const csv = `${KITE_INSTRUMENT_COLUMNS.join(',')}\n408065,1594,SYNSTOCK,SYNTHETIC STOCK LTD,0,,0,0.05,1,EQ,NSE,NSE\n`;
-    assert.deepEqual(checkInstrumentCsv(csv), { rows: 1, missing: [], extra: [] });
-    const fetchImpl = async (url) => ({ ok: true, status: 200, text: async () => csv, url });
+    saveSession(sessionFile(env), sessionRecord({ accessToken: TOKEN, userId: 'AB1234', userName: 'Test User' }, login));
+    const bodies = { NSE: csvOf(NSE_ROWS), NFO: csvOf(NFO_ROWS) };
+    assert.deepEqual(checkInstrumentCsv(bodies.NSE), { rows: 5, missing: [], extra: [] });
+    const urls = [];
+    const fake = (lastModified, override = {}) => async (url, init) => {
+      urls.push({ url, auth: init.headers.Authorization });
+      const exchange = url.endsWith('/NSE') ? 'NSE' : 'NFO';
+      const headers = new Headers(lastModified ? { 'last-modified': lastModified } : {});
+      return { ok: true, status: 200, headers, text: async () => override[exchange] ?? bodies[exchange] };
+    };
     const lines = [];
-    const out = await instrumentsMain({ argv: ['nse'], env, print: (l) => lines.push(l), fetchImpl, nowMs: login, dataDir: join(dir, 'data') });
-    assert.equal(out.ok, true);
-    assert.match(out.file, /instruments-NSE-2026-10-12\.csv$/);
-    assert.equal(readFileSync(out.file, 'utf8'), csv);
-    await assert.rejects(instrumentsMain({ argv: ['BSE'], env, print: () => {}, fetchImpl, nowMs: login, dataDir: join(dir, 'data') }), /exchange must be one of NSE, NFO/);
+    const print = (l) => lines.push(l);
+    const data = join(dir, 'data');
+    const LM = 'Sun, 11 Oct 2026 02:44:35 GMT';
+    const out = await instrumentsMain({ argv: ['all'], env, print, fetchImpl: fake(LM), nowMs: login, dataDir: data });
+    assert.equal(out.ok, true, lines.join('\n'));
+    assert.deepEqual(urls.map((u) => u.url), ['https://api.kite.trade/instruments/NSE', 'https://api.kite.trade/instruments/NFO']);
+    assert.ok(urls.every((u) => u.auth === `token ${KEY}:${TOKEN}`));
+    assert.deepEqual(out.results.map((r) => [r.exchange, r.status, r.validFor, r.basis, r.rows]), [['NSE', 'written', '2026-10-11', 'last-modified', 5], ['NFO', 'written', '2026-10-11', 'last-modified', 12]]);
+    for (const exchange of ['NSE', 'NFO']) {
+      const file = join(data, `instruments-${exchange}-2026-10-11.csv`);
+      assert.equal(readFileSync(file, 'utf8'), bodies[exchange]);
+      const meta = JSON.parse(readFileSync(join(data, `instruments-${exchange}-2026-10-11.meta.json`), 'utf8'));
+      assert.deepEqual([meta.exchange, meta.validFor, meta.validForBasis, meta.lastModified, meta.retrievedAt, meta.sha256, meta.missingColumns, meta.extraColumns],
+        [exchange, '2026-10-11', 'last-modified', LM, '2026-10-12T04:30:00.000Z', sha256(bodies[exchange]), [], []]);
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+    }
+    assert.equal(statSync(data).mode & 0o777, 0o700);
+    assert.ok(lines.includes(`Saved 5 NSE instruments to ${join(data, 'instruments-NSE-2026-10-11.csv')} (written, valid for 2026-10-11, last-modified)`), lines.join('\n'));
+    const defaultAll = await instrumentsMain({ argv: [], env, print, fetchImpl: fake(LM), nowMs: login + 60000, dataDir: data });
+    assert.deepEqual(defaultAll.results.map((r) => [r.exchange, r.status]), [['NSE', 'unchanged'], ['NFO', 'unchanged']], 'the default is all; a rerun is unchanged');
+    const changed = await instrumentsMain({ argv: ['nse'], env, print, fetchImpl: fake(LM, { NSE: csvOf(withRow(NSE_ROWS, 'SYNA', { tick_size: '0.1' })) }), nowMs: login + 120000, dataDir: data });
+    assert.deepEqual([changed.ok, changed.results.map((r) => r.status)], [false, ['conflict']]);
+    assert.ok(lines.includes('CONFLICT: a different list is already saved for 2026-10-11; nothing was overwritten'));
+    assert.equal(readFileSync(join(data, 'instruments-NSE-2026-10-11.csv'), 'utf8'), bodies.NSE, 'the original list is kept');
+    // No Last-Modified before 09:00 IST: the date cannot be set, so nothing is written.
+    const early = join(dir, 'early');
+    const earlyRun = () => instrumentsMain({ argv: ['NFO'], env, print, fetchImpl: fake(null), nowMs: parseInstant('2026-10-12T07:00:00+05:30'), dataDir: early });
+    if (isPendingCode('snapshot_date')) {
+      await assert.rejects(earlyRun(), /^TypeError: Unknown error code snapshot_date$/);
+    } else {
+      const refused = await earlyRun();
+      assert.deepEqual([refused.ok, refused.results.map((r) => r.status)], [false, ['refused']]);
+      assert.ok(lines.some((l) => l.startsWith('NFO list not saved: ') && l.includes('fetch after 09:00 IST')));
+    }
+    assert.equal(existsSync(early), false, 'nothing is written');
+    // A list saved before sidecars gets one, keeping its modification time as the earliest retrieval.
+    const legacy = join(dir, 'legacy');
+    mkdirSync(legacy);
+    const legacyFile = join(legacy, 'instruments-NSE-2026-10-12.csv');
+    writeFileSync(legacyFile, bodies.NSE, { mode: 0o644 });
+    chmodSync(legacyFile, 0o644);
+    const saved = new Date(parseInstant('2026-10-12T09:30:00+05:30'));
+    utimesSync(legacyFile, saved, saved);
+    const meta = await instrumentsMain({ argv: ['NSE'], env, print, fetchImpl: fake(null), nowMs: login, dataDir: legacy });
+    assert.deepEqual(meta.results.map((r) => [r.status, r.validFor, r.basis]), [['meta-added', '2026-10-12', 'file-name']]);
+    const sidecar = JSON.parse(readFileSync(join(legacy, 'instruments-NSE-2026-10-12.meta.json'), 'utf8'));
+    assert.deepEqual([sidecar.retrievedAt, sidecar.lastModified, sidecar.recheck], [saved.toISOString(), null, { retrievedAt: '2026-10-12T04:30:00.000Z', lastModified: null }]);
+    assert.deepEqual(readdirSync(legacy).map((f) => statSync(join(legacy, f)).mode & 0o777), [0o600, 0o600]);
+    const printed = lines.join('\n');
+    assert.ok(!printed.includes(TOKEN) && !printed.includes(SECRET), 'neither the token nor the secret is printed');
+    await assert.rejects(instrumentsMain({ argv: ['BSE'], env, print, fetchImpl: fake(LM), nowMs: login, dataDir: data }), /exchange must be one of NSE, NFO, ALL/);
+    const refusedByKite = await instrumentsMain({ argv: ['NSE'], env, print, nowMs: login, dataDir: data,
+      fetchImpl: async () => ({ ok: false, status: 403, headers: new Headers(), text: async () => '{"status":"error","message":"Insufficient permission"}' }) });
+    assert.deepEqual([refusedByKite.ok, refusedByKite.results[0].status], [false, 'refused']);
+    assert.ok(lines.some((l) => l.startsWith('Kite refused the NSE instrument list (HTTP 403)')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('KITE-9 a settings file other users can read is refused, and tests can never read the real settings folder', () => {
+  const { dir, env } = tempEnv(`KITE_API_KEY=${KEY}\n`);
+  try {
+    assert.equal(loadConfig(env).apiKey, KEY, 'a mode 600 file loads');
+    const loose = join(dir, 'loose');
+    mkdirSync(loose);
+    writeFileSync(join(loose, 'kite.env'), `KITE_API_KEY=${KEY}\n`, { mode: 0o640 });
+    chmodSync(join(loose, 'kite.env'), 0o640);
+    assert.throws(() => loadConfig({ MARKET_XRAY_CONFIG_DIR: loose }), /kite\.env can be read by other users; run chmod 600 .*kite\.env/);
+    let message = '';
+    try { loadConfig({ MARKET_XRAY_CONFIG_DIR: loose }); } catch (error) { message = error.message; }
+    assert.ok(!message.includes(KEY), 'the key is never echoed');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.ok(process.env.NODE_TEST_CONTEXT, 'node --test sets NODE_TEST_CONTEXT');
+  assert.throws(() => configDir({}), /^Error: test_guard: tests must set MARKET_XRAY_CONFIG_DIR/);
+  assert.throws(() => sessionFile({}), /test_guard/);
+  assert.throws(() => loadConfig({ KITE_API_KEY: KEY }), /test_guard/);
 });

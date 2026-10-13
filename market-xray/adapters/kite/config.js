@@ -1,7 +1,7 @@
 // Kite Connect settings. Keys, the secret and session tokens live in a private
 // folder outside the repository (~/.config/market-xray, mode 600) or in
 // environment variables. Nothing here prints a secret or a token.
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,8 +10,14 @@ export const API_ROOT = 'https://api.kite.trade';
 export const CALLBACK_PATH = '/kite/callback';
 export const DEFAULT_PORT = 8765;
 
-/** The private settings folder; MARKET_XRAY_CONFIG_DIR overrides it (tests use a temp folder). */
+/**
+ * The private settings folder; MARKET_XRAY_CONFIG_DIR overrides it. Under node --test
+ * (NODE_TEST_CONTEXT) the override is required, so a test can never read the real folder.
+ */
 export function configDir(env = process.env) {
+  if (process.env.NODE_TEST_CONTEXT && env.MARKET_XRAY_CONFIG_DIR === undefined) {
+    throw new Error('test_guard: tests must set MARKET_XRAY_CONFIG_DIR so the real settings folder is never read');
+  }
   return env.MARKET_XRAY_CONFIG_DIR ?? join(homedir(), '.config', 'market-xray');
 }
 
@@ -34,10 +40,15 @@ export function parseEnv(text) {
   return out;
 }
 
-/** Load settings from the environment first, then the private file. Throws a fix-it message when the key is missing. */
+/**
+ * Load settings from the environment first, then the private file. Throws a fix-it
+ * message when the key is missing, or when other users can read the file.
+ */
 export function loadConfig(env = process.env) {
   const file = configFile(env);
-  const fromFile = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
+  const exists = existsSync(file);
+  if (exists && (statSync(file).mode & 0o077) !== 0) throw new Error(`${file} can be read by other users; run chmod 600 ${file}`);
+  const fromFile = exists ? parseEnv(readFileSync(file, 'utf8')) : {};
   const pick = (k) => (env[k] ?? '').trim() || (fromFile[k] ?? '').trim();
   const apiKey = pick('KITE_API_KEY');
   if (!/^[A-Za-z0-9]{6,64}$/.test(apiKey)) {

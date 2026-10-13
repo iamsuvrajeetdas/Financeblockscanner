@@ -1,15 +1,22 @@
 // View model for the slice 2 screen. It turns SetupCandidate records into frozen plain
 // objects of display strings. Every evidence string comes from a slice 1 display
 // function (labels, evidence segments, statuses, levels, availability wording); this
-// module only joins them and adds interface words from copy.js. No DOM, no clock.
+// module only joins them and adds interface words from copy.js. The evidence sections
+// come from ./sections.js, shared with the live lookup, and Past comparisons from
+// comparisonView (slice 3). No DOM, no clock.
 import {
-  ContractError, isRegistered, evidenceLabel, evidenceParts, statusParts, evidenceState, formatLevel,
-  availabilityText, primaryLevel, comparePrice, chainId, resolveAsOf, unavailable, parseInstant, istDate,
-  formatDate, formatTimeRelative, tickSizeOn, sourceConnectionFor,
+  ContractError, isRegistered, evidenceLabel, evidenceParts, evidenceState, formatLevel,
+  availabilityText, primaryLevel, comparePrice, parseInstant, istDate, instrumentKey,
+  formatDate, formatTimeRelative,
 } from '../src/index.js';
-import { SEP, STATUS, TEXT, MISSING_LABELS, formatRupees, formatQuantityText, formatCount, demoWith } from '../src/text.js';
+import { SEP, STATUS, TEXT, demoWith } from '../src/text.js';
 import { isUnsafeChar } from '../src/errors.js';
+import { comparisonView } from '../src/comparison-display.js';
 import { COPY } from './copy.js';
+import {
+  joinSegments, segmentText, evidenceOf, versionsFor, stateCtx, statusFor, nonCurrentStateText, primaryRecord, pick, nowBlock,
+  latestReports, titleFor, missingSection, ordersSection, zonesSection, reportedSection, tradedSection, lineSection, notLoaded,
+} from './sections.js';
 
 /** Each side shows at most this many setups. */
 export const SIDE_CAP = 5;
@@ -87,85 +94,7 @@ function deepFreeze(value) {
   return value;
 }
 
-const joinSegments = (segments) => segments.map((s) => s.text).join(SEP);
-const segmentText = (parts, role) => parts.segments.find((s) => s.role === role)?.text ?? null;
-
-/** Records and Unavailable values of one kind in a setup's evidence, in evidence order. */
-function evidenceOf(setup, kind) {
-  return setup.evidence.filter((e) => e.kind === kind || (e.kind === 'Unavailable' && e.missingKind === kind));
-}
-
-/**
- * Typed absence for a kind the setup carries no evidence about. Never a source answer:
- * "source not connected" when no source for the kind is connected, else "not loaded".
- */
-function notLoaded(setup, kind, env) {
-  const reason = sourceConnectionFor(kind, env.registry) === 'not_connected' ? 'not_connected' : 'not_loaded';
-  return unavailable(kind, reason, { provenance: setup.provenance });
-}
-
-/**
- * Every known version of a reported event, from the setup's evidence and related lists,
- * once each by id (a revived setup holds separate copies of the same record).
- */
-function versionsFor(setup, report) {
-  const out = [];
-  for (const r of [...setup.evidence, ...setup.related]) {
-    if (r.kind === 'InstitutionalActivity' && chainId(r) === chainId(report) && !out.some((o) => o.id === r.id)) out.push(r);
-  }
-  return out;
-}
-
-function stateCtx(env, setup, record, selector) {
-  const ctx = { asOf: env.asOf, policy: env.policy };
-  if (record.kind === 'InstitutionalActivity') ctx.related = versionsFor(setup, record);
-  if (selector !== undefined) ctx.selector = selector;
-  return ctx;
-}
-
-/** Display status; a synthetic setup never shows a status without "Demo data". */
-function statusFor(env, setup, record, selector) {
-  const parts = statusParts(record, stateCtx(env, setup, record, selector));
-  if (setup.provenance === 'synthetic' && !parts.demo) return demoWith(parts.stateText);
-  return parts.status;
-}
-
-/** State wording when the state is not current, otherwise an empty string. */
-function nonCurrentStateText(env, setup, record, selector) {
-  const ctx = stateCtx(env, setup, record, selector);
-  if (evidenceState(record, ctx).state === 'current') return '';
-  return statusParts(record, ctx).stateText;
-}
-
-/**
- * Wording for an Unavailable value: the required availability text where SPEC.md defines
- * one for its kind and reason (it replaces the label), otherwise label and line.
- */
-function missingText(value, env) {
-  try {
-    return availabilityText(value, env.registry);
-  } catch (error) {
-    if (!(error instanceof ContractError) || error.code !== 'bad_enum') throw error;
-    return `${evidenceLabel(value)}${SEP}${joinSegments(evidenceParts(value, {}).segments)}`;
-  }
-}
-
 // ---------------------------------------------------------------- blocks shared by row and detail
-
-function primaryRecord(setup) {
-  return setup.evidence.find((e) => e.id === setup.primary.recordId && e.kind !== 'Unavailable');
-}
-
-/**
- * The one record of a kind that the row and every detail section show: the primary
- * record when it is of that kind, else the first record, else the first Unavailable value.
- */
-function pick(setup, kind) {
-  const primary = primaryRecord(setup);
-  if (primary.kind === kind) return primary;
-  const values = evidenceOf(setup, kind);
-  return values.find((v) => v.kind === kind) ?? values[0];
-}
 
 function primaryBlock(setup, env) {
   const record = primaryRecord(setup);
@@ -180,18 +109,6 @@ function primaryBlock(setup, env) {
     line: joinSegments(parts.segments),
     status: statusFor(env, setup, record, selector),
   };
-}
-
-function nowBlock(setup, env) {
-  const quote = pick(setup, 'Quote') ?? notLoaded(setup, 'Quote', env);
-  if (quote.kind === 'Unavailable') {
-    return { label: MISSING_LABELS.Quote, price: null, time: null, state: joinSegments(evidenceParts(quote, {}).segments) };
-  }
-  const parts = evidenceParts(quote, { asOf: env.asOf });
-  if (segmentText(parts, 'price') === null) {
-    return { label: parts.label, price: null, time: null, state: joinSegments(parts.segments) };
-  }
-  return { label: parts.label, price: segmentText(parts, 'price'), time: segmentText(parts, 'time'), state: nonCurrentStateText(env, setup, quote) };
 }
 
 /**
@@ -332,169 +249,58 @@ function levelsList(setup, env) {
   return items.map(({ kind, low, high, ...rest }) => rest);
 }
 
-/** The latest version at asOf of each reported event in the setup's evidence. */
-function latestReports(setup, env) {
-  const seen = new Set();
-  const out = [];
-  for (const report of evidenceOf(setup, 'InstitutionalActivity')) {
-    if (report.kind !== 'InstitutionalActivity' || seen.has(chainId(report))) continue;
-    seen.add(chainId(report));
-    const latest = resolveAsOf(versionsFor(setup, report), chainId(report), env.asOf);
-    if (latest !== null) out.push(latest);
+/**
+ * Optional history for the detail: a ComparisonResult for this stock, or an Unavailable
+ * value for HistoricalMatchSet. Refused when unregistered, of another kind, for another
+ * stock, available after the screen time, or of another provenance than the setup.
+ */
+function readHistory(where, value, setup, env) {
+  if (value === undefined) return undefined;
+  if (!isRegistered(value)) {
+    throw fail(where, 'history', 'unvalidated_record', 'history was not built by compareHistory() or unavailable()', value?.kind ?? value,
+      'a ComparisonResult or an Unavailable value for HistoricalMatchSet', 'Pass history through reviveComparisonResult() at a JSON boundary.');
   }
-  return out;
+  const isResult = value.kind === 'ComparisonResult';
+  const isMissing = value.kind === 'Unavailable' && value.missingKind === 'HistoricalMatchSet';
+  if (!isResult && !isMissing) {
+    throw fail(where, 'history', 'bad_enum', 'history is not a comparison result', value.kind, 'ComparisonResult | Unavailable(HistoricalMatchSet)',
+      'Pass the value compareHistory() returned.');
+  }
+  if (isResult && instrumentKey(value.instrument) !== instrumentKey(setup.instrument)) {
+    throw fail(where, 'history', 'instrument_mismatch', 'history belongs to another stock', value.instrument.symbol, setup.instrument.symbol, "Pass the stock's own history.");
+  }
+  if (isResult && parseInstant(value.availableAt) > env.asOfMs) {
+    throw fail(where, 'history', 'time_order', 'history became available after the screen time', value.availableAt, `at or before ${env.asOf}`,
+      'Render at or after the history time.');
+  }
+  if (value.provenance !== setup.provenance) {
+    throw fail(where, 'history', 'bad_enum', 'history provenance differs from the setup', value.provenance, setup.provenance, 'Keep demo and observed data apart.');
+  }
+  if (env.registry.mode === 'fixture' && value.provenance === 'observed') {
+    throw fail(where, 'history', 'bad_enum', 'a fixture-mode registry was given observed history', 'observed', 'synthetic history only',
+      'Use a live registry for observed data.');
+  }
+  return value;
 }
 
-const kindForSection = Object.freeze({
-  orders: 'LiquiditySnapshot', zones: 'ChartZone', reported: 'InstitutionalActivity', traded: 'VolumeProfile',
-  volume: 'VolumeContext', futures: 'InstrumentContext',
-});
-
-/** Evidence sections are titled with the slice 1 label for their kind; the rest use interface copy. */
-const titleFor = (key) => (key in kindForSection ? MISSING_LABELS[kindForSection[key]] : COPY.sections[key]);
-
-function missingSection(key, setup, env, values) {
-  const value = values.find((v) => v.kind === 'Unavailable') ?? notLoaded(setup, kindForSection[key], env);
-  // An absence in a synthetic setup is marked as demo data too, so "no match" never reads as a market fact.
-  return { key, title: titleFor(key), missing: missingText(value, env), status: setup.provenance === 'synthetic' ? STATUS.demo : null };
-}
-
-function ordersSection(setup, env) {
-  const values = evidenceOf(setup, 'LiquiditySnapshot');
-  const snapshot = pick(setup, 'LiquiditySnapshot');
-  if (snapshot === undefined || snapshot.kind !== 'LiquiditySnapshot') return missingSection('orders', setup, env, values);
-  // Show an order-count column only when the source gave counts; a level without one says so.
-  const counts = [...snapshot.bids, ...snapshot.asks].some((level) => level.orderCount !== undefined);
-  const primarySelector = snapshot === primaryRecord(setup) ? setup.primary.selector : undefined;
-  const isPrimary = (side, index) => primarySelector !== undefined && primarySelector.side === side && primarySelector.index === index;
-  const sides = ['ask', 'bid'].map((side) => {
-    const levels = side === 'bid' ? snapshot.bids : snapshot.asks;
-    const sideParts = evidenceParts(snapshot, { asOf: env.asOf, selector: { side, ...(levels.length > 0 ? { index: 0 } : {}) } });
-    const rows = levels.map((level, index) => {
-      const parts = evidenceParts(snapshot, { asOf: env.asOf, selector: { side, index } });
-      return {
-        price: formatLevel(primaryLevel(snapshot, { selector: { side, index } })),
-        quantity: segmentText(parts, 'quantity'),
-        orders: !counts ? null : level.orderCount === undefined ? COPY.orderCountMissing : COPY.orderCount(formatCount(level.orderCount)),
-        primary: isPrimary(side, index),
-        marker: isPrimary(side, index) ? COPY.primaryMarker : '',
-      };
-    });
-    // Sell orders read from the highest price down, so the two sides meet at the spread.
-    if (side === 'ask') rows.reverse();
-    // Staleness belongs to the whole snapshot (the section status); truncation belongs to one side.
-    const sideCtx = stateCtx(env, setup, snapshot, { side });
-    const partial = evidenceState(snapshot, sideCtx).state === 'partial';
-    return {
-      side,
-      title: sideParts.label,
-      line: levels.length === 0 ? joinSegments(sideParts.segments) : '',
-      state: partial ? statusParts(snapshot, sideCtx).stateText : '',
-      rows,
-    };
-  });
-  const anyParts = evidenceParts(snapshot, { asOf: env.asOf, selector: { side: 'bid', ...(snapshot.bids.length > 0 ? { index: 0 } : {}) } });
-  return {
-    key: 'orders', title: titleFor('orders'), status: statusFor(env, setup, snapshot),
-    line: [anyParts.tag, segmentText(anyParts, 'time')].filter(Boolean).join(SEP), orderCounts: counts, sides,
-  };
-}
-
-function zonesSection(setup, env) {
-  const values = evidenceOf(setup, 'ChartZone');
-  const zones = values.filter((v) => v.kind === 'ChartZone');
-  if (zones.length === 0) return missingSection('zones', setup, env, values);
-  return {
-    key: 'zones', title: titleFor('zones'),
-    items: zones.map((zone) => {
-      const parts = evidenceParts(zone, { asOf: env.asOf });
-      const primary = zone === primaryRecord(setup);
-      return { label: parts.label, price: formatLevel(primaryLevel(zone)), line: joinSegments(parts.segments), status: statusFor(env, setup, zone), primary, marker: primary ? COPY.primaryMarker : '' };
-    }),
-  };
-}
-
-function reportedSection(setup, env) {
-  const values = evidenceOf(setup, 'InstitutionalActivity');
-  const latest = latestReports(setup, env);
-  if (latest.length === 0) return missingSection('reported', setup, env, values);
-  return {
-    key: 'reported', title: titleFor('reported'),
-    items: latest.map((report) => {
-      const parts = evidenceParts(report, { asOf: env.asOf });
-      const withdrawn = report.status === 'withdrawn';
-      const earlier = versionsFor(setup, report)
-        .filter((v) => v.sourceVersion < report.sourceVersion && parseInstant(v.availableAt) <= env.asOfMs)
-        .sort((a, b) => b.sourceVersion - a.sourceVersion)
-        .map((v) => ({
-          text: [COPY.version(v.sourceVersion), COPY.quantity(formatQuantityText(v.quantity.value, v.quantity.unit))].join(SEP),
-          status: statusFor(env, setup, v),
-        }));
-      return {
-        label: parts.label,
-        price: !withdrawn && report.price !== undefined ? formatLevel(primaryLevel(report)) : null,
-        quantity: withdrawn ? null : COPY.quantity(formatQuantityText(report.quantity.value, report.quantity.unit)),
-        line: joinSegments(parts.segments),
-        status: statusFor(env, setup, report),
-        version: COPY.version(report.sourceVersion),
-        link: report.provenance === 'observed'
-          ? { href: report.sourceLink, text: COPY.sourceLink, open: true }
-          : { href: null, text: COPY.sourceLinkSynthetic(report.sourceLink), open: false },
-        earlier,
-        primary: report === primaryRecord(setup),
-        marker: report === primaryRecord(setup) ? COPY.primaryMarker : '',
-      };
-    }),
-  };
-}
-
-function tradedSection(setup, env) {
-  const values = evidenceOf(setup, 'VolumeProfile');
-  const profiles = values.filter((v) => v.kind === 'VolumeProfile');
-  if (profiles.length === 0) return missingSection('traded', setup, env, values);
-  return {
-    key: 'traded', title: titleFor('traded'),
-    items: profiles.map((profile) => {
-      const parts = evidenceParts(profile, { asOf: env.asOf });
-      const scale = tickSizeOn(profile.instrument, istDate(parseInstant(profile.window.end))).scale;
-      const unit = profile.coveredQuantity.unit;
-      const most = profile.bins.reduce((max, b) => Math.max(max, b.quantity), 0);
-      const bins = profile.bins.map((bin) => ({
-        range: `${formatRupees(bin.low, scale)}–${formatRupees(bin.high, scale)}`,
-        quantity: formatQuantityText(bin.quantity, unit),
-        // Bar length in tenths of a percent of the largest bin: integer quantities only, never prices.
-        share: most === 0 ? 0 : Math.round((bin.quantity * 1000) / most) / 10,
-      })).reverse();
-      return {
-        label: parts.label,
-        line: joinSegments(parts.segments),
-        status: statusFor(env, setup, profile),
-        covered: COPY.covered(formatCount(profile.coveredQuantity.value), formatQuantityText(profile.totalQuantity.value, unit)),
-        allocation: profile.method === 'estimated' ? COPY.allocation(profile.allocationRule) : null,
-        corrections: COPY.corrections(profile.correctionsNote),
-        bins,
-      };
-    }),
-  };
-}
-
-function lineSection(key, kind, setup, env) {
-  const values = evidenceOf(setup, kind);
-  const record = pick(setup, kind);
-  if (record === undefined || record.kind !== kind) return missingSection(key, setup, env, values);
-  const parts = evidenceParts(record, { asOf: env.asOf });
-  return { key, title: titleFor(key), items: [{ label: parts.label, line: joinSegments(parts.segments), status: statusFor(env, setup, record) }] };
+/** Past comparisons: the comparison view, or the typed absence when there is none. */
+function historySection(setup, env, history) {
+  if (history === undefined || history.kind === 'Unavailable') return missingSection('history', setup, env, history === undefined ? [] : [history]);
+  const view = comparisonView(history, { asOf: env.asOf, policy: env.policy });
+  if (!view.available) return { key: 'history', title: titleFor('history'), missing: view.missing, status: view.status };
+  return { key: 'history', title: titleFor('history'), status: view.status, history: view };
 }
 
 /**
  * The detail for one setup: the same primary level as its row, every level on the
  * stock, and one section per evidence kind, each saying plainly when it is missing.
  * @param {object} setup
- * @param {{ asOf: string, policy: object, registry: object }} input
+ * @param {{ asOf: string, policy: object, registry: object, history?: object }} input
  */
 export function buildDetail(setup, input) {
-  const env = readInput('buildDetail', input, ['asOf', 'policy', 'registry'], []);
+  const env = readInput('buildDetail', input, ['asOf', 'policy', 'registry'], ['history']);
   assertSetup('buildDetail', setup, env);
+  const history = readHistory('buildDetail', input.history, setup, env);
   return deepFreeze({
     id: setup.id,
     symbol: setup.instrument.symbol,
@@ -512,7 +318,7 @@ export function buildDetail(setup, input) {
       lineSection('volume', 'VolumeContext', setup, env),
       lineSection('futures', 'InstrumentContext', setup, env),
       { key: 'chart', title: titleFor('chart'), missing: `${TEXT.unavailable}${SEP}${COPY.chartReason}` },
-      { key: 'history', title: titleFor('history'), missing: `${TEXT.unavailable}${SEP}${COPY.historyReason}` },
+      historySection(setup, env, history),
       { key: 'qualification', title: titleFor('qualification'),
         lines: [setup.provenance === 'synthetic' ? COPY.demoWords.qualification : COPY.realWords.qualification, COPY.ruleVersion(setup.ruleVersion)] },
     ],

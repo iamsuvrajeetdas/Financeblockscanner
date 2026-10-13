@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { candidates, EVIDENCE_FIXTURES, FIXTURE_AS_OF, FIXTURE_POLICY, FIXTURE_REGISTRY } from '../src/fixtures.js';
+import { FIXTURE_HISTORY } from '../src/history-fixtures.js';
 import { buildScreen, buildDetail } from '../ui/model.js';
 import { renderScreen, renderDetail } from '../ui/render.js';
 import { FakeDocument } from './_support/fake-dom.js';
@@ -12,6 +13,10 @@ import { withDateGuard } from './_support/date-guard.js';
 const env = { asOf: FIXTURE_AS_OF, policy: FIXTURE_POLICY, registry: FIXTURE_REGISTRY };
 const setups = Object.values(candidates);
 const screen = buildScreen({ ...env, setups });
+/** The detail as ui/main.js builds it: with the stock's demo history when one exists. */
+const detailWithHistory = (setup) => buildDetail(setup, {
+  ...env, ...(FIXTURE_HISTORY[setup.instrument.symbol] ? { history: FIXTURE_HISTORY[setup.instrument.symbol] } : {}),
+});
 
 test('UI-30 the fixture screen shows each demo setup with its exact level, evidence and status', () => {
   const rows = (direction) => screen.sides.find((s) => s.direction === direction).rows
@@ -64,19 +69,26 @@ test('UI-31 the rendered page carries every row status, level and evidence line,
 });
 
 test('UI-32 a section says "not loaded" only when no fixture of that kind exists for the stock', () => {
-  const KIND = { orders: 'LiquiditySnapshot', zones: 'ChartZone', reported: 'InstitutionalActivity', traded: 'VolumeProfile', volume: 'VolumeContext', futures: 'InstrumentContext' };
+  const KIND = { orders: 'LiquiditySnapshot', zones: 'ChartZone', reported: 'InstitutionalActivity', traded: 'VolumeProfile', volume: 'VolumeContext', futures: 'InstrumentContext',
+    history: 'HistoricalMatchSet' };
   const symbolOf = (r) => (r.kind === 'InstrumentContext' ? r.stock.symbol : r.instrument?.symbol);
   let checked = 0;
+  let historyChecked = 0;
   for (const setup of setups) {
-    const detail = buildDetail(setup, env);
+    const detail = detailWithHistory(setup);
     for (const section of detail.sections) {
       if (!section.missing?.includes('not loaded for this stock')) continue;
-      const exists = EVIDENCE_FIXTURES.some((r) => r.kind === KIND[section.key] && symbolOf(r) === setup.instrument.symbol);
+      assert.ok(section.key in KIND, `${setup.id}: unexpected not-loaded section ${section.key}`);
+      const exists = section.key === 'history'
+        ? FIXTURE_HISTORY[setup.instrument.symbol] !== undefined
+        : EVIDENCE_FIXTURES.some((r) => r.kind === KIND[section.key] && symbolOf(r) === setup.instrument.symbol);
+      if (section.key === 'history') historyChecked += 1;
       assert.equal(exists, false, `${setup.id} says ${section.key} is not loaded, but a fixture exists`);
       checked += 1;
     }
   }
   assert.ok(checked > 5);
+  assert.ok(historyChecked >= 1, 'at least one stock has no demo history');
   const missing = (symbol, key) => buildDetail(candidates[`${symbol}`], env).sections.find((s) => s.key === key).missing;
   assert.equal(missing('ITC_BUYING', 'orders'), 'Visible orders unavailable · no depth for this stock');
   assert.equal(missing('ITC_BUYING', 'reported'), 'No matching institutional report available');

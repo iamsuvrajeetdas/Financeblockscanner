@@ -32,7 +32,8 @@ test('FIX-1 every fixture is synthetic, from the fixture source, with synthetic 
     if (r.sourceLink !== undefined) assert.match(r.sourceLink, /^https:\/\/example\.org\/synthetic\//, nameOf(r));
   }
   assert.equal(FIXTURE_REGISTRY.mode, 'fixture');
-  assert.deepEqual({ ...FIXTURE_POLICY, latestSessionDate: undefined }, { ...PROPOSED_POLICY, latestSessionDate: undefined });
+  const dates = { latestSessionDate: undefined, latestFinalBarDate: undefined };
+  assert.deepEqual({ ...FIXTURE_POLICY, ...dates }, { ...PROPOSED_POLICY, ...dates });
 });
 
 test('FIX-2 every evidence fixture has the expected state at FIXTURE_AS_OF, and the table has no stale entries', () => {
@@ -114,6 +115,11 @@ test('FIX-9 the public index never exports or imports fixtures', () => {
   for (const name of ['FIXTURE_AS_OF', 'FIXTURE_POLICY', 'EXPECTED_STATES', 'ALL_FIXTURES', 'EVIDENCE_FIXTURES', 'candidates', 'instruments', 'relatedFor']) {
     assert.equal(name in api, false, name);
   }
-  assert.doesNotMatch(readFileSync(new URL('../src/index.js', import.meta.url), 'utf8'), /from\s+'\.\/fixtures\.js'/);
+  const index = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(index, /from\s+'\.\/fixtures\.js'/);
+  assert.doesNotMatch(index, /history-fixtures/, 'src/index.js neither imports nor re-exports history-fixtures.js');
+  for (const name of ['FIXTURE_HISTORY', 'FIXTURE_COMPARISON', 'FIXTURE_HISTORY_POLICY', 'FIXTURE_HISTORY_SERIES', 'FIXTURE_HISTORY_CALENDAR']) {
+    assert.equal(name in api, false, name);
+  }
   assert.equal(Object.keys(instruments).length, 9);
 });

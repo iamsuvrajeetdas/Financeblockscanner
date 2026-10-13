@@ -42,7 +42,6 @@ export const COPY = Object.freeze({
   sections: Object.freeze({
     levels: 'Levels on this stock',
     chart: 'Price chart',
-    history: 'Past comparisons',
     qualification: 'Qualification',
   }),
   tableHeads: Object.freeze({ price: 'Price', quantity: 'Quantity', orders: 'Orders', range: 'Price range', marker: 'Note' }),
@@ -56,7 +55,6 @@ export const COPY = Object.freeze({
   allocation: (rule) => `Allocation · ${rule}`,
   corrections: (note) => `Corrections · ${note}`,
   chartReason: 'no bar data loaded',
-  historyReason: 'history engine not built yet',
   ruleVersion: (rule) => `Rule ${rule}`,
 
   sourceNames: Object.freeze({
@@ -73,6 +71,7 @@ export const COPY = Object.freeze({
     'sector-membership': 'Sector membership',
     'trading-calendar': 'Trading calendar',
     'corporate-actions': 'Corporate actions',
+    'futures-quotes': 'Futures quotes',
   }),
   connection: Object.freeze({ not_connected: 'not connected', synthetic: 'synthetic', observed: 'connected' }),
 

@@ -6,6 +6,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { scan, violations } from './_support/scan.js';
 import { LABELS, TAGS, MISSING_LABELS, STATUS, TEXT } from '../src/text.js';
 import { COPY } from '../ui/copy.js';
+import { LIVE_COPY } from '../ui/live-copy.js';
 
 const UI = new URL('../ui/', import.meta.url);
 const read = (file) => readFileSync(new URL(file, UI), 'utf8');
@@ -43,7 +44,8 @@ function domViolations(src, file) {
 }
 
 test('UI-20 every ui/ script follows the portability rules, importing only siblings and src/ modules', () => {
-  assert.deepEqual(JS_FILES, ['boot.js', 'copy.js', 'main.js', 'model.js', 'render.js']);
+  assert.deepEqual(JS_FILES, ['boot.js', 'copy.js', 'history-render.js', 'live-boot.js', 'live-copy.js', 'live-main.js', 'live-model.js', 'live-render.js',
+    'main.js', 'model.js', 'render.js', 'sections.js']);
   for (const file of JS_FILES) {
     const found = violations(read(file), `ui/${file}`, { importOk: uiImport, importRule: './<file>.js or ../src/<file>.js' });
     assert.deepEqual(found, [], found.join('\n'));
@@ -93,6 +95,7 @@ test('UI-22 links are set in one place, and only the entry point loads fixtures'
     const imports = [...read(file).matchAll(/from '([^']+)'/g)].map((m) => m[1]);
     if (file !== 'main.js') {
       assert.ok(!imports.includes('../src/fixtures.js'), `${file} must not import fixtures`);
+      assert.ok(!imports.includes('../src/history-fixtures.js'), `${file} must not import history fixtures`);
       const named = tokens.filter((tok) => tok.type === 'ident' && (tok.value === 'SOURCE_REGISTRY' || tok.value.startsWith('FIXTURE_')));
       assert.deepEqual(named.map((tok) => tok.where), [], `${file} must take the registry and time as input`);
     }
@@ -162,7 +165,10 @@ test('UI-26 interface copy holds no evidence wording', () => {
     else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(COPY);
-  assert.ok(strings.length > 30);
+  const copyCount = strings.length;
+  walk(LIVE_COPY);
+  assert.ok(copyCount > 30);
+  assert.ok(strings.length - copyCount > 20, 'LIVE_COPY is walked too');
   for (const s of strings) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `copy.js "${s}" contains evidence wording "${word}"; take it from src/text.js`);
     assert.doesNotMatch(s, /institutional/i, `copy.js "${s}"`);

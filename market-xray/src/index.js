@@ -1,11 +1,12 @@
-// Public API. Fixtures are deliberately not exported here: import ./fixtures.js
-// directly in demos and tests so production imports never build demo data.
+// Public API. Fixtures are deliberately not exported here: import the fixture
+// modules directly in demos and tests so production imports never build demo data.
 export { ContractError, NotALevel, UnitMismatch, TickMisaligned, PriceFormatError, ERROR_CODES } from './errors.js';
 export { REASON_CODES, SITUATIONS, FUTURES_REASONS, AVAILABILITY_KINDS, CANDIDATE_REASON_CODES, RECORD_FIELDS } from './codes.js';
+export { FEATURE_REASON_CODES, COMPARISON_REASON_CODES } from './history-codes.js';
 export { isRegistered } from './registry.js';
 export { parsePrice, toPrice, formatPrice, comparePrice, priceEquals, isMultipleOf, MAX_SCALE } from './price.js';
 export { makeQuantity, addQuantity, UNITS, SEGMENTS } from './quantity.js';
-export { parseInstant, parseDate, istDate, dayDiff, formatDate, formatTimeRelative, IST_OFFSET_MS } from './time.js';
+export { parseInstant, parseDate, istDate, dayDiff, formatDate, formatTimeRelative, formatIstInstant, IST_OFFSET_MS } from './time.js';
 export { makeInstrument, instrumentKey, tickSizeOn } from './instrument.js';
 export { formatLevel, groupIndian } from './text.js';
 export {
@@ -17,3 +18,13 @@ export {
 } from './evidence.js';
 export { evidenceLabel, evidenceParts, evidenceLine, stateText, statusParts, displayStatus } from './display.js';
 export { SOURCE_REGISTRY, SOURCE_IDS, connectionFor, sourceConnectionFor, availabilityText, makeSourceRegistry } from './sources.js';
+export { SESSION_PHASES, AUCTION_PHASES, DAY_STATUSES, CAS_START_DATE, sessionWindows, sessionPhaseAt, classifyDay } from './session.js';
+export { makeDailyBarSeries, decimalFromFloat, barRowsFingerprint, barSeriesFingerprint, barFinalAt, PRICE_BASES, MAX_BAR_SCALE, MAX_BAR_VOLUME, DAY_BAR_FINAL_AFTER } from './bars.js';
+export { buildSessionCalendar, latestBarSession } from './calendar.js';
+export { makeComparisonDefinition, PROPOSED_COMPARISON, HISTORY_RULE_VERSION, RULE_VERSIONS } from './comparison-definition.js';
+export { makePriceVolumeEvent, buildPriceVolumeEvents, matchFeatures } from './features.js';
+export { makeHistoricalMatchSet, matchEpisodes } from './matcher.js';
+export { makeEventOutcome, measureOutcomes, summarizeOutcomes } from './outcomes.js';
+export { matchSetState } from './history-state.js';
+export { compareHistory, countComparable, comparisonUnavailable, historyCacheKey, reviveComparisonResult, HISTORY_ENGINE_VERSION } from './comparison.js';
+export { comparisonView } from './comparison-display.js';

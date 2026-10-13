@@ -8,17 +8,19 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { parseCsv } from './csv.js';
-import { COLUMNS, MASTER_FIELDS, columnReport, indexMaster, fromCmRow, fromFoRows, fromDealRows } from './map.js';
+import { COLUMNS, columnReport, fromCmRow, fromFoRows, fromDealRows } from './map.js';
+import { loadMaster } from '../adapters/kite/files.js';
+import { buildMaster } from '../adapters/kite/master.js';
 import { evidenceLabel, evidenceLine, displayStatus, isKnownAsOf, PROPOSED_POLICY, parseInstant, parseDate, istDate } from '../src/index.js';
 
 const USAGE = [
-  'usage: node probe/load.js --master <NSE.json[.gz]> --cm <cm.csv> --symbol <SYMBOL>',
+  'usage: node probe/load.js --kite-dir <data/kite> --cm <cm.csv> --symbol <SYMBOL>',
   '  [--fo <fo.csv> --fo-volume-unit shares|contracts --fo-oi-unit shares|contracts]',
   '  [--deals <bulk.csv>] [--block <block.csv>] --published-on YYYY-MM-DD (required with deal files)',
-  '  [--retrieved-at <ISO instant>] [--master-retrieved-at <ISO instant>] [--tick-unit rupees|paise] [--as-of <ISO instant>]',
+  '  [--retrieved-at <ISO instant>] [--as-of <ISO instant>]',
 ].join('\n');
 
-const FLAGS = new Set(['master', 'cm', 'symbol', 'fo', 'fo-volume-unit', 'fo-oi-unit', 'deals', 'block', 'published-on', 'retrieved-at', 'master-retrieved-at', 'tick-unit', 'as-of']);
+const FLAGS = new Set(['kite-dir', 'cm', 'symbol', 'fo', 'fo-volume-unit', 'fo-oi-unit', 'deals', 'block', 'published-on', 'retrieved-at', 'as-of']);
 const UNITS = ['shares', 'contracts'];
 
 const fail = (message) => new Error(`${message}\n${USAGE}`);
@@ -36,16 +38,15 @@ export function parseArgs(argv) {
     out[name] = value;
     i += 1;
   }
-  for (const required of ['master', 'cm', 'symbol']) if (!out[required]) throw fail(`--${required} is required`);
+  for (const required of ['kite-dir', 'cm', 'symbol']) if (!out[required]) throw fail(`--${required} is required`);
   if (out.fo) {
     for (const f of ['fo-volume-unit', 'fo-oi-unit']) if (!UNITS.includes(out[f])) throw fail(`--${f} shares|contracts is required with --fo: the unit is undocumented`);
   } else if (out['fo-volume-unit'] || out['fo-oi-unit']) {
     throw fail('--fo-volume-unit and --fo-oi-unit need --fo');
   }
   if ((out.deals || out.block) && !out['published-on']) throw fail('--published-on YYYY-MM-DD is required with deal files: the publication date is not in the file');
-  if (out['tick-unit'] && !['rupees', 'paise'].includes(out['tick-unit'])) throw fail('--tick-unit must be rupees or paise');
   try { if (out['published-on']) parseDate(out['published-on']); } catch { throw fail(`--published-on ${out['published-on']} is not a YYYY-MM-DD date`); }
-  for (const f of ['retrieved-at', 'master-retrieved-at', 'as-of']) {
+  for (const f of ['retrieved-at', 'as-of']) {
     try { if (out[f]) parseInstant(out[f]); } catch { throw fail(`--${f} ${out[f]} is not an ISO instant with offset, e.g. 2026-10-10T18:30:00+05:30`); }
   }
   return out;
@@ -75,8 +76,7 @@ function timeOf(path, declared, label, assumptions) {
     return declared;
   }
   const mtime = statSync(path).mtime.toISOString();
-  const flag = label === 'master' ? '--master-retrieved-at' : '--retrieved-at';
-  assumptions.push(`file time for ${label} ${basename(path)} = its modification time ${mtime}, not an observed retrieval time (unzip tools keep the archive's time; pass ${flag} to declare it)`);
+  assumptions.push(`file time for ${label} ${basename(path)} = its modification time ${mtime}, not an observed retrieval time (unzip tools keep the archive's time; pass --retrieved-at to declare it)`);
   return mtime;
 }
 
@@ -84,17 +84,6 @@ export function run(argv, print = console.log) {
   const args = parseArgs(argv);
   const problems = [];
   const assumptions = [];
-  let master;
-  try { master = JSON.parse(readText('master', args.master)); } catch (error) {
-    throw new Error(error.message.startsWith('--master') ? error.message : `--master ${args.master}: ${error.message}`);
-  }
-  if (!Array.isArray(master)) throw new Error(`--master ${args.master}: not a JSON array`);
-  const sampleEq = master.find((e) => e && e.segment === 'NSE_EQ');
-  const sampleFut = master.find((e) => e && e.segment === 'NSE_FO' && e.instrument_type === 'FUT');
-  for (const [sample, fields, what] of [[sampleEq, MASTER_FIELDS.equity, 'NSE_EQ'], [sampleFut, MASTER_FIELDS.future, 'NSE_FO FUT']]) {
-    if (!sample) problems.push(`master: no ${what} entries`);
-    else for (const f of fields) if (!(f in sample)) problems.push(`master: ${what} entries lack field ${f}`);
-  }
   const files = [['cm', 'CM bhavcopy', COLUMNS.cm], ['fo', 'F&O bhavcopy', COLUMNS.fo], ['deals', 'bulk deals', COLUMNS.deals], ['block', 'block deals', COLUMNS.deals]];
   const tables = {};
   for (const [flag, name, spec] of files) {
@@ -115,11 +104,29 @@ export function run(argv, print = console.log) {
     for (const p of problems) print(`  - ${p}`);
     return { ok: false, problems };
   }
-  const index = indexMaster(master, args['tick-unit']);
-  assumptions.push(...index.assumptions);
-  assumptions.push('each record is available at the later of its own file time and the master file time, because it was checked against the master');
+  const withLines = (table) => table.records.map((row, i) => ({ row, line: table.lines[i] }));
+  const cmEntries = withLines(tables.cm).filter(({ row }) => row.TckrSymb === args.symbol && row.SctySrs === 'EQ');
+  // The CM row's trade date picks the Kite lists: its month and the month before (MASTER.md).
+  let tradeDate = null;
+  if (cmEntries.length > 0) { try { tradeDate = parseDate(cmEntries[0].row.TradDt); } catch { tradeDate = null; } }
+  let master = buildMaster([]);
+  if (tradeDate !== null) {
+    const loaded = loadMaster(args['kite-dir'], tradeDate);
+    for (const d of loaded.days) {
+      const day = loaded.master.byDate.get(d.date);
+      print(`Kite list ${day.metas.NSE.file} + ${day.metas.NFO.file} valid for ${d.date} (${d.basis})`);
+    }
+    for (const n of loaded.notes) print(`  note: ${n}`);
+    // A broken list anywhere in the two months could hide a tick change, so any problem stops the probe.
+    const failed = [...loaded.problems];
+    if (!loaded.days.some((d) => d.date.slice(0, 7) === tradeDate.slice(0, 7))) failed.push(`no Kite list covers ${tradeDate.slice(0, 7)}`);
+    for (const p of failed) print(`MASTER CHECK FAILED: ${p}`);
+    if (failed.length > 0) return { ok: false, problems: failed };
+    master = loaded.master;
+    print('');
+  }
+  assumptions.push('each record is available at the later of its own file time and its Kite list day, because it was checked against that list');
   const ctx = {
-    masterAsOf: timeOf(args.master, args['master-retrieved-at'], 'master', assumptions),
     cmRetrievedAt: timeOf(args.cm, args['retrieved-at'], 'CM', assumptions), cmFile: basename(args.cm),
     foRetrievedAt: args.fo ? timeOf(args.fo, args['retrieved-at'], 'F&O', assumptions) : undefined, foFile: args.fo ? basename(args.fo) : undefined,
     foVolumeUnit: args['fo-volume-unit'], foOiUnit: args['fo-oi-unit'],
@@ -127,13 +134,11 @@ export function run(argv, print = console.log) {
   };
   const records = [];
   const rejected = [];
-  const withLines = (table) => table.records.map((row, i) => ({ row, line: table.lines[i] }));
-  const cmEntries = withLines(tables.cm).filter(({ row }) => row.TckrSymb === args.symbol && row.SctySrs === 'EQ');
   let stock = null;
   if (cmEntries.length === 0) {
     rejected.push({ label: 'cm', code: 'not_found', field: 'TckrSymb', message: `no EQ-series row for ${args.symbol} in the CM bhavcopy` });
   } else {
-    const result = fromCmRow(cmEntries[0].row, cmEntries[0].line, index, ctx);
+    const result = fromCmRow(cmEntries[0].row, cmEntries[0].line, master, ctx);
     records.push(...result.records);
     rejected.push(...result.rejected);
     assumptions.push(...result.assumptions);
@@ -143,7 +148,7 @@ export function run(argv, print = console.log) {
   if (tables.fo) {
     if (!stock) skipped('fo');
     else {
-      const result = fromFoRows(withLines(tables.fo), index, stock, ctx);
+      const result = fromFoRows(withLines(tables.fo), master, stock, ctx);
       records.push(...result.records);
       rejected.push(...result.rejected);
       assumptions.push(...result.assumptions);
@@ -153,7 +158,8 @@ export function run(argv, print = console.log) {
     if (!tables[flag]) continue;
     if (!stock) { skipped(flag); continue; }
     const entries = withLines(tables[flag]).filter(({ row }) => row.Symbol === args.symbol);
-    const dealCtx = { ...ctx, dealsRetrievedAt: timeOf(args[flag], args['retrieved-at'], kind, assumptions), dealsFile: basename(args[flag]) };
+    // Deals join the loaded stock, which was checked against its Kite list day.
+    const dealCtx = { ...ctx, masterAsOf: stock.availableAt, dealsRetrievedAt: timeOf(args[flag], args['retrieved-at'], kind, assumptions), dealsFile: basename(args[flag]) };
     const result = fromDealRows(entries, kind, new Map([[args.symbol, stock]]), dealCtx);
     records.push(...result.records);
     rejected.push(...result.rejected);

@@ -2,7 +2,7 @@
   "name": "market-xray",
   "version": "0.1.0",
   "private": true,
-  "description": "Market X-Ray slice 1: evidence contract and typed evidence core (fixture-only, read-only).",
+  "description": "Market X-Ray: evidence contract, slice 2 screen, same-stock daily history, private storage and the read-only live Kite lookup.",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -16,6 +16,14 @@
     "ui": "python3 -m http.server 4174 --bind 127.0.0.1",
     "kite:login": "node adapters/kite/login.js",
     "kite:check": "node adapters/kite/check.js",
-    "kite:instruments": "node adapters/kite/instruments.js"
+    "kite:instruments": "node adapters/kite/instruments.js",
+    "kite:universe": "node adapters/kite/build-universe.js",
+    "secret:set": "node adapters/secrets/secret-set.js",
+    "storage:ack": "node adapters/storage/ack.js",
+    "storage:check": "node adapters/storage/check.js",
+    "storage:purge": "node adapters/storage/purge.js",
+    "bars:fetch": "node adapters/kite/daily-bars.js",
+    "history": "node jobs/history.js",
+    "live": "node adapters/kite/live.js"
   }
 }

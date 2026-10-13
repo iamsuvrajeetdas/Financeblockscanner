@@ -22,21 +22,21 @@ const HANDOFF_TYPES = ['ChartZone', 'LiquiditySnapshot', 'InstitutionalActivity'
   'InstrumentContext', 'PriceVolumeEvent', 'ComparisonDefinition', 'HistoricalMatchSet', 'EventOutcome', 'SetupCandidate',
   'SectorSnapshot', 'SectorTransition', 'ScanSnapshot'];
 
-test('DRIFT-1 the record-types table has the seventeen types, written as `Kind`', () => {
+test('DRIFT-1 the record-types table has the eighteen types, written as `Kind`', () => {
   for (const row of records) assert.ok(kindOf(row), `first cell must be one backticked kind: ${row['Record type']}`);
   const kinds = records.map(kindOf);
   assert.equal(new Set(kinds).size, kinds.length, 'duplicate record row');
-  assert.deepEqual([...kinds].sort(), [...HANDOFF_TYPES, 'Instrument', 'Quote'].sort());
+  assert.deepEqual([...kinds].sort(), [...HANDOFF_TYPES, 'Instrument', 'Quote', 'DailyBarSeries'].sort());
 });
 
-test('DRIFT-2 rows marked slice 1 and RECORD_KINDS match in both directions', () => {
-  const implemented = records.filter((r) => r['Implemented in slice'] === '1').map(kindOf);
-  for (const kind of RECORD_KINDS) assert.ok(implemented.includes(kind), `DATA_CONTRACT.md is missing a slice-1 row for ${kind}`);
+test('DRIFT-2 rows marked slice 1 or 3 and RECORD_KINDS match in both directions', () => {
+  const implemented = records.filter((r) => ['1', '3'].includes(r['Implemented in slice'])).map(kindOf);
+  for (const kind of RECORD_KINDS) assert.ok(implemented.includes(kind), `DATA_CONTRACT.md is missing a slice-1 or slice-3 row for ${kind}`);
   for (const kind of implemented) assert.ok(RECORD_KINDS.includes(kind), `DATA_CONTRACT.md marks ${kind} implemented, but RECORD_KINDS lacks it`);
 });
 
 test('DRIFT-3 implemented rows list exactly the fields the constructor declares', () => {
-  for (const row of records.filter((r) => r['Implemented in slice'] === '1')) {
+  for (const row of records.filter((r) => ['1', '3'].includes(r['Implemented in slice']))) {
     const kind = kindOf(row);
     assert.deepEqual(ticks(row['Required fields']).sort(), [...RECORD_FIELDS[kind].required].sort(), `${kind} required fields`);
     const optional = row['Optional fields'] === '—' ? [] : ticks(row['Optional fields']);

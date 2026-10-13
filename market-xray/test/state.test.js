@@ -216,3 +216,21 @@ test('STATE-22 related versions must be the same event on the same stock', () =>
   expectCode(assert, () => state(a, { related: [elsewhere] }), 'mismatched_event');
   expectCode(assert, () => makeInstitutionalActivity(reportInput({ sourceEventId: 'derived:p:1:x', sourceEventIdBasis: 'source' })), 'bad_enum');
 });
+
+test('STATE-23 an observed book in phase closed is stale with reason market_closed, even when fresh by age', () => {
+  const closed = makeLiquiditySnapshot(snapshotInput({ sessionPhase: 'closed' }));
+  assert.deepEqual(state(closed), { state: 'stale', reason: { code: 'market_closed' }, demo: false });
+  assert.deepEqual(state(closed, { selector: { side: 'bid' } }), { state: 'stale', reason: { code: 'market_closed' }, demo: false }, 'with a selector too');
+  for (const phase of ['pre_open', 'continuous', 'closing_auction', 'post_close', 'unknown']) {
+    assert.equal(state(makeLiquiditySnapshot(snapshotInput({ sessionPhase: phase }))).state, 'current', phase);
+  }
+  assert.equal(state(makeLiquiditySnapshot(snapshotInput())).state, 'current', 'no phase');
+  // Not yet available still wins over the closed market; truncation loses to it.
+  const early = makeLiquiditySnapshot(snapshotInput({ sessionPhase: 'closed', exchangeTime: T('10:46:00'), receiveTime: T('10:46:01') }));
+  assert.deepEqual(state(early).reason, { code: 'not_yet_available' });
+  const truncated = makeLiquiditySnapshot(snapshotInput({ sessionPhase: 'closed', coverage: { bid: { observed: 2, expected: 5, unit: 'levels', truncated: true },
+    ask: { observed: 2, expected: 5, unit: 'levels', truncated: false } } }));
+  assert.deepEqual(state(truncated).reason, { code: 'market_closed' });
+  const synthetic = makeLiquiditySnapshot(snapshotInput({ sessionPhase: 'closed', sourceId: 'fixture', provenance: 'synthetic' }));
+  assert.deepEqual(state(synthetic), { state: 'stale', reason: { code: 'market_closed' }, demo: true });
+});

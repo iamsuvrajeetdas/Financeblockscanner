@@ -1,25 +1,57 @@
 # Market X-Ray — status
 
-Updated 2026-10-12. Contract version `1`.
+Updated 2026-10-13. Contract version `2`.
+
+## In one paragraph
+
+Slices 1 and 2 (evidence core and demo screen) are as before. A parallel build of eight packages, integrated on 13 Oct 2026, added the dated Kite instrument master and the daily F&O-stock universe, private storage (local files or Supabase) with the daily-bar and history jobs, the slice 3 same-stock history engine, and the slice 4 read-only live lookup. Every part passes its tests on synthetic inputs, and the master and universe code was also checked read-only against the real 12 Oct instrument lists on disk. **None of the new commands has yet run against Kite, Supabase or a market session**: no daily bar has been fetched, nothing has been stored, no real comparison has been computed and no live book has been shown. Those checks are listed under Next step.
+
+**Nothing on the demo screen (`npm run ui`) is real.** Its Past comparisons come from synthetic demo history. Real history and live data can appear only in the live lookup (`npm run live`, `ui/live.html`), and only after the user steps below.
 
 ## Milestone 1: open
 
-The evidence contract and typed evidence core are built and tested on synthetic data. The milestone is not complete. The handoff requires one real instrument and one authentic reported institutional record, and no real source is connected. Missing evidence:
+The handoff requires one real instrument and one authentic reported institutional record. Still missing:
 
-- a real disclosure row loaded as an `observed` `InstitutionalActivity`;
-- a real depth snapshot loaded as an `observed` `LiquiditySnapshot`;
+- a real disclosure row loaded as an `observed` `InstitutionalActivity` (needs the manual NSE downloads);
+- a real depth snapshot loaded as an `observed` `LiquiditySnapshot` (the live adapter exists; it has not yet loaded a real book);
 - a participant-classification source (none chosen, so the institutional label stays rare).
 
-## Implemented in slice 1
+## Instrument master and universe
 
-- Exact decimal prices, typed quantities, strict IST timestamps and dated tick schedules.
-- Nine record constructors with declared fields (`RECORD_FIELDS`), hindsight checks and deep freezing.
-- Typed primary levels that keep book, zone and reported prices apart.
-- Evidence states with correction chains, withdrawals and fixed precedence.
-- Display wording from one module: labels, evidence lines, `Demo data` and `Live` rules.
-- A source registry with honest statuses: `fixture` is synthetic, the other 12 sources are not connected.
-- Synthetic fixtures for every DESIGN.md §9 state this slice owns, plus two setup candidates.
-- SPEC.md, DATA_CONTRACT.md and drift, portability and demo tests.
+Built (MASTER.md, SPEC.md §13, rule MASTER):
+
+- `npm run kite:instruments` now fetches both lists, NSE and NFO (before, NSE only). Each list is saved by its validity date with a sidecar recording how the date was set: Last-Modified, or a fetch at or after 09:00 IST not on a month's first weekday. A list's tick applies to its whole calendar month; a mid-month tick change is refused for that stock only.
+- `npm run kite:universe` seals the daily universe into `data/universe/`: every NSE equity whose tradingsymbol is the underlying of a stock future in the same day's NFO list. Index futures and rejected rows are excluded and named; an empty universe, or one that changed by more than 10% without `--accept-change`, is refused.
+- `probe/` now reads the Kite lists as its master (`node probe/load.js --kite-dir data/kite …`); `probe/csv.js` moved to `adapters/csv.js`.
+
+Checked read-only against the real lists of 12 Oct 2026 (counts only; no token printed; the files' times and modes unchanged): NSE 10,360 rows (10,224 kept, 136 index rows skipped); NFO 37,386 rows (653 futures kept); 0 rejected rows; 219 futures underlyings, 6 of them index futures (NIFTYFPI included); **213 members**, near month 27 Oct for all; IEX and IREDA with 2 contracts, BAJAJHLDNG with 1; 213 WebSocket tokens, 426 quote keys, 848 tokens in all, no collisions. Not yet run as commands: the first `kite:instruments` on the new code will add sidecars to the 12 Oct files (`meta-added`) and set them to mode 600; `kite:universe` has not been run.
+
+## Storage and daily bars (built; Supabase run pending user access)
+
+Built (STORAGE.md, SPEC.md §14, rules STORE, SECRET, FETCH and JOB):
+
+- Two stores with one contract, always chosen with `--store local|supabase` or `MX_STORE`: private files in `data/store/`, or schema `market_xray` of Supabase project `zvxgvakamywpuqpwxjij` through PostgREST with the secret key already saved in `~/.config/market-xray/supabase.env`. Migration `storage/migrations/001_init.sql`: 7 tables, RLS on everywhere, no policies, access for `service_role` only.
+- `npm run storage:ack`, `storage:check`, `storage:purge` and `secret:set`. A region other than `ap-south-1`, or an unknown one, is a warning, never a refusal (amendment A1).
+- `npm run bars:fetch`: final Kite day candles only (kept from 08:00 IST the next day), exact decimals, the latest close checked against Kite's `/quote/ohlc` previous close (`matches`, `differs` or `unchecked`), restatement checks, incremental and resumable. `npm run history`: comparisons from stored bars, cached per stock and rule.
+
+Verified only by tests: the Supabase path runs against an in-process fake PostgREST, the Kite path against fake responses, and the prompts against a fake terminal. No request has reached Supabase or Kite, no acknowledgement has been recorded, and no store folder exists yet.
+
+## Implemented in slice 3
+
+The same-stock daily history engine (PLAN_SLICE3.md, SPEC.md §15, rules BARS, CAL, FEAT, EPIS, BOUND, OUT and HIST):
+
+- Five new record kinds (`DailyBarSeries`, `PriceVolumeEvent`, `ComparisonDefinition`, `HistoricalMatchSet`, `EventOutcome`), a session calendar from the bars, integer-only features, an episode matcher that sees no prices or returns, outcomes after 1, 3 and 5 sessions, and a same-stock baseline.
+- Rule `hist-daily-1` (proposed, not validated) is frozen at 2026-10-13T00:00:00+05:30. Before that instant only counts could be computed; outcomes are computed only at or after it.
+- The demo detail's Past comparisons panel now shows synthetic history for five stocks (full, sparse, partial coverage, none comparable, baseline missing) and `not loaded` for INFY.
+- **No outcome has been computed on real data.** The lead's pre-freeze count check (`npm run history -- --counts-only --window-years 1|2`) did not run, because no bars are stored yet.
+
+## Implemented in slice 4
+
+The read-only live lookup (PLAN_SLICE4.md, SPEC.md §16, rules SESS, TICK, LIVE, STREAM and SERVE):
+
+- Session phases by date and instrument class, with the day's status taken from observed trading (no holiday file); books carry their phase, and the statuses are `Live` (continuous only), `Live · <phase>`, `As of <time>` when the day is unknown, and `Market closed · as of <time>` after hours. A crossed book is refused outside an auction phase (`crossed_book`).
+- A strict WebSocket binary parser, record mappers for WebSocket and REST quotes, futures context from REST NFO quotes every 60 s, an in-memory live store, one read-only WebSocket with capped backoff, and a 127.0.0.1:4175 server for `ui/live.html`, which shares its section builders with the demo detail (`ui/sections.js`).
+- Verified only by tests, with synthetic packets and a fake WebSocket on 127.0.0.1. Not yet run against Kite: the REST mapping of 426 keys, the stream, the page in a browser, and anything in market hours.
 
 ## Implemented in slice 2
 
@@ -28,24 +60,35 @@ A price-first screen on the synthetic fixtures (`ui/`, SPEC.md §12, `PLAN_SLICE
 - Two lists, buying and selling, at most five each. Every row shows the stock, the Now price and time, the primary level as the largest number, its evidence label and line, and its display status, followed by the volume line.
 - A notice that is always visible: `Demo setups · not qualified · not ranked · no scan run`. Every status says `Demo data`, and nothing says `Live`.
 - Levels are styled by liveness: order-book observations solid, chart estimates dotted, historical reports muted.
-- A detail dialog shows the same primary level, every priced record on the stock as its own labelled entry, and one section per evidence kind; each missing section says why.
+- A detail dialog shows the same primary level, every priced record on the stock as its own labelled entry, one section per evidence kind (each missing section says why) and, since slice 3, the stock's synthetic Past comparisons.
 - Search by ticker, phone focus buttons, keyboard and dialog behaviour, a loading skeleton, a visible load error, and a strict Content-Security-Policy with Trusted Types.
-- Six demo setups cover book, chart-zone and reported primary levels, plus stale, partial, corrected, chart-only and missing evidence. A new reason code `not_loaded` marks a kind a setup carries no evidence about.
 
-Acceptance question: *would I use this over my broker app plus a free bulk-deal screen?* **Not yet.** Nothing on it is real, nothing is qualified or ranked, and past comparisons do not exist.
+Acceptance question: *would I use this over my broker app plus a free bulk-deal screen?* **Not yet.** There are still no qualification gates, no ranking and no scan, and no real data has been shown on any screen.
 
-What it already does that neither of those does: the detail puts the Now price, the visible order level, a dated reported deal (with its weighted-average wording and publication lag) and a chart estimate in one list sorted by exact price. Each entry keeps its own label and freshness. The answer could change with real Kite depth and quotes (slice 4), real bulk and block rows (slice 1b), same-stock outcomes after 1, 3 and 5 days (slice 3), and declared gates (slice 5).
+What it already does that neither of those does: the detail puts the Now price, the visible order level, a dated reported deal (with its weighted-average wording and publication lag) and a chart estimate in one list sorted by exact price, each with its own label and freshness, next to same-stock comparisons that say how many episodes exist and never pad. The answer could change once the live lookup shows real books and real history, and with declared gates (slice 5).
+
+## Implemented in slice 1
+
+- Exact decimal prices, typed quantities, strict IST timestamps and dated tick schedules.
+- Nine record constructors with declared fields (`RECORD_FIELDS`), hindsight checks and deep freezing; slice 3 added five more, for fourteen.
+- Typed primary levels that keep book, zone and reported prices apart.
+- Evidence states with correction chains, withdrawals and fixed precedence.
+- Display wording from one module: labels, evidence lines, `Demo data` and `Live` rules.
+- A source registry with honest statuses: in fixture mode `fixture` is synthetic and the other 13 sources are not connected.
+- Synthetic fixtures for every DESIGN.md §9 state this slice owns, plus setup candidates.
+- SPEC.md, DATA_CONTRACT.md and drift, portability and demo tests.
 
 ## Proposed, not implemented
 
-Historical comparisons (slice 3), real adapters and background monitoring (slice 4), qualification gates, ranking and the full-universe scan (slice 5). Freshness ages in `PROPOSED_POLICY` are proposed and unvalidated. See SPEC.md §9.
+Qualification gates, ranking and the full-universe scan (slice 5); sector context. Freshness ages in `PROPOSED_POLICY`, the history rule's thresholds and the session-phase timings are proposed and unvalidated. See SPEC.md §9.
 
 ## Source access
 
-No source is connected and no provider is verified. Nothing was purchased, downloaded or deployed. The slice 1b probe (PROBE_1B.md) read every broker candidate's documentation. NSE and NSE Indices pages were blocked, so NSE findings come from search excerpts and need confirming in a browser:
+Only the Kite instrument list is verified (12 Oct 2026): a real response was fetched on the account and its documented columns were checked. Daily bars, quotes, depth and futures quotes stay unverified until their real checks pass. Nothing was purchased, downloaded beyond the instrument lists, or deployed.
 
-- **NSE** blocks automated clients. Its terms reportedly bar automated collection and copying without permission, and no personal-use permission was found.
-- **Broker APIs** (Kite ₹500 a month, DhanHQ ₹499 a month plus taxes, Upstox free) need your own account. Their terms bar public display and stored copies, history included, without the broker's permission.
+- **Kite Connect** (Connect type with historical chart data, paid until 12 Nov 2026) is the data route. After that date bars can no longer be fetched or reconciled.
+- **Storage decision (12 Oct 2026):** the user chose private Supabase storage. Kite's terms bar databases and permanent copies of API content without Zerodha's permission, limit use to India and bar passing content to third parties; a hosted Supabase project is a third-party processor. Storage is kept minimal, private and deletable, and needs the user's own acknowledgement (`npm run storage:ack`). **Written permission from Zerodha is not held** (TODOS.md).
+- **NSE** blocks automated clients and its terms reportedly bar automated collection; the manual NSE files for slice 1b are still not downloaded.
 - **Exact traded volume** needs a paid NSE licence, reportedly with use limits.
 
 See the DATA_CONTRACT.md sources table.
@@ -58,28 +101,44 @@ npm test
 
 | Pass | Time zone | Tests | Result |
 |---|---|---|---|
-| 1 | UTC | 230 | pass |
-| 2 | America/New_York | 230 | pass |
-| 3 | America/St_Johns | 230 | pass |
+| 1 | UTC | TESTS_UTC | PASS_UTC |
+| 2 | America/New_York | TESTS_NY | PASS_NY |
+| 3 | America/St_Johns | TESTS_NF | PASS_NF |
 
-The full run takes under 2 seconds. `npm test` does not type-check; `jsconfig.json` gives editor hints only. The slice 2 browser checks (widths 360–1440 px, 200% text, keyboard, dialog, CSP, console and network) and screenshots are in `ui/VERIFICATION.md`. The FIELD v3 prototype's 47 checks test the old synthetic UI and say nothing about this code.
+Every feature-detected skip in the package tests is active after integration (`# skipped 0` in each pass). The full run takes about DURATION seconds per time zone. Tests make no network call: Kite and Supabase are faked in-process, and the only sockets are test servers on 127.0.0.1 with ephemeral ports, closed afterwards. `npm test` does not type-check; `jsconfig.json` gives editor hints only. Browser checks are in `ui/VERIFICATION.md`; the slice 3 panel and the slice 4 page have not yet had a browser pass.
 
 ## Review
 
-An adversarial review checked the code and documents through five lenses: honesty of wording, time and hindsight, plan conformance, input hardening, and document accuracy. Each finding then faced a skeptic trying to refute it. 41 findings survived, about 30 distinct issues once duplicates merged. The largest were volume freshness following the calendar date instead of age, setups accepting a superseded report held in their own evidence, and missing-data lines able to say "no match" for a disconnected source. A second round re-ran every reproduction against the fixed code and hunted regressions in the fixes; its 27 confirmed leftovers, all minor but one, are fixed too. A mutation check then reverted 12 key fixes one at a time, and a test failed for each. One design gap is deferred: crossed order books are accepted until slice 4 marks the session phase (TODOS.md).
+An adversarial review checked slice 1 through five lenses (honesty of wording, time and hindsight, plan conformance, input hardening, document accuracy); its findings, a second round and a mutation check are all applied. Slice 2 had a plan review and a code review (12 reproduced defects, all fixed, `ui/VERIFICATION.md`).
 
-Slice 2 had two adversarial reviews: one of the plan (15 amendments, `PLAN_SLICE2.md`) and one of the built code (12 reproduced defects, all fixed, `ui/VERIFICATION.md`). The largest code defect was a report corrected or withdrawn after its setup was built keeping its old price as the row's level; the screen now refuses such a setup.
+The 12–13 Oct build was planned from four designs and two rounds of critics (decisions D01–D46, recorded in the plans), then built as eight packages. Each package was verified by an independent adversarial pass with edge-case scripts, and its fixes re-checked. The low-severity findings that remain open are listed in TODOS.md under "Open findings from the build".
 
 ## Next step
 
-Data route chosen 2026-10-12: Kite Connect. The app is currently the free Personal type; market data needs the Connect type (500 credits per 30 days), which is your decision. Local redirect URL `http://127.0.0.1:8765/kite/callback`; no postback URL, because Market X-Ray places no orders. Keep the API key and secret out of the repository and out of chat.
+User actions, in order:
 
-Kite tooling is built (`adapters/kite/`): `npm run kite:login` prints the Kite login link and catches the redirect, `npm run kite:check` confirms the session and whether market data is allowed, and `npm run kite:instruments` saves the dated instrument list to the gitignored `data/` folder. The current app is the free Personal type, which has no quotes, depth, WebSockets or candles; market data needs the app switched to Connect.
+1. **Supabase access** (once, in your browser; never give a key to chat):
+   1. Dashboard › Settings › General: note the project region.
+   2. SQL Editor › New query: paste all of `market-xray/storage/migrations/001_init.sql` and Run.
+   3. Integrations › Data API › Settings › Exposed schemas: add `market_xray`, keep `public`, Save.
+   4. In your own terminal: `cd market-xray && npm run storage:ack`. Type the acceptance phrase and the region from step 1, or `-` if unknown. A region other than `ap-south-1` is recorded and shown as a warning; `--store local` keeps the data on this computer instead.
+   5. `npm run storage:check -- --store supabase`: expect migration 001, a clean security report (RLS on 7/7 tables, 0 policies, no `anon` or `authenticated` privileges or schema usage) and anon access blocked.
+2. **Secret key** (only if `storage:check` reports `auth_rejected`): create a new secret key in Settings › API Keys, run `npm run secret:set -- supabase`, paste it at the hidden prompt, then delete the old key in the dashboard.
+3. **Each trading day, after 09:00 IST:** `npm run kite:login` (log in to Kite yourself), then `npm run kite:instruments`, `npm run kite:universe`, `npm run bars:fetch -- --store supabase` (or `local`), and `npm run history -- --store supabase --universe`. In market hours, `npm run live -- --store supabase` and open `http://127.0.0.1:4175/ui/live.html`.
 
-Slice 2 is built. Next, in order (details in ../HANDOFF.md): after you add the Kite secret, run the Kite login and teach the probe to use the Kite instrument list; after you download the NSE files, load real rows with `node probe/load.js` to close slice 1b. Unblocked meanwhile: teaching `probe/map.js` the Kite instrument list's columns from Zerodha's documentation, and the minor items in TODOS.md.
+What the first runs must confirm:
+
+- `kite:instruments`: whether the authenticated GET carries Last-Modified; the 12 Oct files read `meta-added` or `unchanged`.
+- `kite:universe`: 213 stocks, 6 index futures excluded, 0 rejected rows, near month 27 Oct for all, 213 WebSocket tokens and 426 quote keys.
+- `bars:fetch`: the first backfill (about 213 Kite requests) and its close check. A 12 Oct candle of 882.5 against Kite's previous close 882.5 reads `matches` (Kite finalised the candle overnight); 886 reads `differs` (12 Oct becomes a gap in history); a previous close still equal to 09 Oct's 900.35 reads `unchecked`. This decides the official-close question (COMMON D04). A rerun must make 0 requests and 0 writes. On Supabase, `daily_bars` should be about 41–45 MB.
+- `history`: the matched and baseline counts for HINDALCO, then `--show HINDALCO`.
+- `live -- --once --symbols HINDALCO,M&M`: the REST mapping of 426 keys, whole-lot futures volumes, clock skew under 2 s, exclusions by code.
+
+Then the market-hours checklist (PLAN_SLICE4.md): pre-open books cross and are accepted; the day status turns to `session` after the pre-open match; in continuous trading the crossed-book rate is 0, the `exchange_after_receive` rate and the receive-minus-exchange distribution, packets per second and the build time against the 50 ms budget; the closing-auction depth and trade timing; no trades 15:35–15:50 and post-close trades 15:50–16:00; futures until 15:40; `uint32` volumes for IDEA and YESBANK; the live statuses by phase in the lookup. Calendar events: the 28 Oct list after the 27 Oct expiry, the 2 Nov month-start tick changes, and the Sunday 8 Nov Muhurat session (phase `unknown`, never Market closed or `crossed_book`).
 
 ## Contract change log
 
 | Version | Change |
 |---|---|
-| `1` | First contract: nine record kinds, `RECORD_FIELDS`, `sourceVersion` and `supersedesSourceVersion` for corrections. Tightened during review before any release: unit and segment checks, `sourceConnection` on "source answered" Unavailable values, futures expiry. Slice 2 added the reason code `not_loaded`; no record field changed, so the version stays `1`. |
+| `1` | First contract: nine record kinds, `RECORD_FIELDS`, `sourceVersion` and `supersedesSourceVersion` for corrections. Tightened during review before any release: unit and segment checks, `sourceConnection` on "source answered" Unavailable values, futures expiry. Slice 2 added the reason code `not_loaded`; no record field changed, so the version stayed `1`. |
+| `2` | Five history records (slice 3), optional `sessionPhase` on LiquiditySnapshot, policy key `latestFinalBarDate`, ten error codes, eleven reason codes, source `futures-quotes`. |

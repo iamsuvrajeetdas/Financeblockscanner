@@ -24,7 +24,7 @@ The contract can be filled, but not from free automated NSE access, and not with
 | `intraday-bars` | Broker candle APIs | Minute candles: Upstox from Jan 2022, Dhan 5 years, Kite per forum reports. Upstox candle timestamps mark the start. | documented |
 | `futures-eod` | NSE UDiFF F&O bhavcopy; broker candles with OI | Volume and open interest per named contract. Units undocumented for every source: Kite's example values suggest shares; Upstox's live feed calls volume contracts. | inferred |
 | `trade-level-volume` | NSE Data & Analytics, licensed | Trade-level files with jiffy timestamps (about 15 µs). Release lag and cost as above. | reported |
-| `instrument-master` | Upstox instruments JSON (public), Dhan scrip master (public), Kite instrument list | Current tick size and lot size only, so `tickSchedule` needs our own daily snapshots. Kite is the one source whose docs recommend storing its list. | documented |
+| `instrument-master` | Kite instrument list (adopted 2026-10-12) | Current tick size and lot size only, with no ISIN or series column, so `tickSchedule` comes from our own dated daily lists under the month rule (MASTER.md). Kite is the one source whose docs recommend storing its list. Upstox's JSON and Dhan's scrip master were the alternatives. | verified 2026-10-12 |
 | `trading-calendar` | NSE holiday circular | Reportedly 15 weekday holidays in 2026, Muhurat on Sun 8 Nov and a Sunday live session on 1 Feb. No machine-readable feed found. | reported |
 | `corporate-actions` | NSE corporate actions page | Reportedly symbol, free-text purpose, ex-date; no adjustment factor seen. | reported |
 | `sector-membership` | niftyindices constituent lists | Current lists only; no point-in-time history found. | reported |
@@ -48,13 +48,15 @@ The contract can be filled, but not from free automated NSE access, and not with
 3. **Manual NSE files.** If you are comfortable with NSE's terms for your own use, download these yourself in a browser into an empty folder:
    - one day's bulk deals CSV and block deals CSV (NSE, Reports, Bulk and block deals);
    - the same day's CM and F&O UDiFF common bhavcopy zips (NSE, All Reports), unzipped.
-4. **Broker instrument master.** Superseded 2026-10-12: with Kite chosen, the Kite instrument list (`npm run kite:instruments`) becomes the master once the probe reads it. The original question was: may I download Upstox's public instrument file, `NSE.json.gz` (1,927,076 bytes) from `https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz`, into an isolated folder? It supplies tick and lot sizes. It should be from the same month as the bhavcopy, because ticks are reportedly reviewed monthly.
+4. **Broker instrument master.** Done 2026-10-12: the probe reads the Kite lists saved by `npm run kite:instruments` (see MASTER.md). The original question was: may I download Upstox's public instrument file, `NSE.json.gz` (1,927,076 bytes) from `https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz`, into an isolated folder? It supplies tick and lot sizes. It should be from the same month as the bhavcopy, because ticks are reportedly reviewed monthly.
 5. **Confirm in a browser:** NSE's terms of use and copyright page; the bulk and block column headers; the closing-auction and F&O hours; and whether F&O bhavcopy volume and open interest count contracts or shares.
 
 ## How to run the probe once files exist
 
+Save the Kite lists of the bhavcopy's month first (`npm run kite:instruments`, on a day of that month, after 09:00 IST). Then:
+
 ```bash
-node probe/load.js --master <NSE.json.gz> --cm <cm.csv> --symbol <SYMBOL> --fo <fo.csv> --fo-volume-unit <shares|contracts> --fo-oi-unit <shares|contracts> --deals <bulk.csv> --block <block.csv> --published-on <YYYY-MM-DD> --retrieved-at <when you downloaded the NSE files>
+node probe/load.js --kite-dir data/kite --cm <cm.csv> --symbol <SYMBOL> --fo <fo.csv> --fo-volume-unit <shares|contracts> --fo-oi-unit <shares|contracts> --deals <bulk.csv> --block <block.csv> --published-on <YYYY-MM-DD> --retrieved-at <when you downloaded the NSE files>
 ```
 
-The loader prints every file's header, names missing and unexpected columns, maps rows into the slice 1 constructors as observed records, and prints each record's evidence line and state. It lists every rejected row by its file line and error code, and every assumption, including where each availability time came from. Nothing it builds is written into the repository.
+The loader prints every file's header and names missing and unexpected columns. It then takes the symbol's EQ trade date from the CM file and loads the Kite lists of that month and the month before (MASTER.md), printing `Kite list <nse> + <nfo> valid for <date> (<basis>)` for each list day; it prints `MASTER CHECK FAILED: <problem>` and stops when a list is refused or no list covers the trade month. It maps rows into the slice 1 constructors as observed records, joining the CM row to the list by symbol (series and ISIN come from the bhavcopy), and prints each record's evidence line and state. It lists every rejected row by its file line and error code, and every assumption, including where each availability time came from. A record is available no earlier than the later of its file time and its list day. Nothing it builds is written into the repository.

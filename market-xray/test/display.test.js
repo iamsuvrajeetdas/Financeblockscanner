@@ -254,3 +254,33 @@ test('DISP-26 every reason code has its own wording', async () => {
   for (const code of REASON_CODES) assert.ok(typeof REASON_TEXT[code] === 'string' && REASON_TEXT[code] !== code, `${code} has no wording`);
   assert.deepEqual(Object.keys(REASON_TEXT).sort(), [...REASON_CODES].sort());
 });
+
+test('DISP-27 a current book reads Live only in continuous trading; auctions read Live · <phase>, unknown As of, closed Market closed', () => {
+  const book = (over = {}) => makeLiquiditySnapshot(snapshotInput(over));
+  assert.equal(status(book({ sessionPhase: 'continuous' })), 'Live');
+  assert.equal(status(book()), 'Live', 'no phase (slice 1 fixtures)');
+  assert.equal(status(book({ sessionPhase: 'pre_open' })), 'Live · pre-open auction');
+  assert.equal(status(book({ sessionPhase: 'closing_auction' })), 'Live · closing auction');
+  assert.equal(status(book({ sessionPhase: 'post_close' })), 'Live · post-close session');
+  assert.equal(status(book({ sessionPhase: 'unknown' })), 'As of 10:44:50');
+  assert.equal(status(book({ sessionPhase: 'closed' })), 'Market closed · as of 10:44:50');
+  const unknown = book({ sessionPhase: 'unknown' });
+  assert.equal(stateText(evidenceState(unknown, { asOf: AS_OF, policy: POLICY }), unknown, ctx()), 'As of 10:44:50', 'stateText of an unknown-phase book');
+  const live = book({ sessionPhase: 'continuous' });
+  assert.equal(stateText(evidenceState(live, { asOf: AS_OF, policy: POLICY }), live, ctx()), '', 'a continuous book has no state words');
+  const closed = book({ sessionPhase: 'closed' });
+  assert.equal(stateText(evidenceState(closed, { asOf: AS_OF, policy: POLICY }), closed, ctx()), 'Market closed · as of 10:44:50');
+  // An old auction book is plain stale; a closed book reads Market closed whatever its age.
+  const later = { asOf: '2026-10-09T10:47:00+05:30', policy: POLICY };
+  assert.equal(displayStatus(book({ sessionPhase: 'closing_auction' }), later), 'Stale · as of 10:44:50');
+  assert.equal(displayStatus(closed, later), 'Market closed · as of 10:44:50');
+  assert.equal(displayStatus(closed, { asOf: '2026-10-10T09:00:00+05:30', policy: POLICY }), 'Market closed · as of 09 Oct 10:44:50');
+  // Synthetic books always say Demo data, never Live.
+  const demo = (phase) => displayStatus(book({ sessionPhase: phase, sourceId: 'fixture', provenance: 'synthetic' }), { asOf: AS_OF, policy: POLICY });
+  assert.equal(demo('continuous'), 'Demo data');
+  assert.equal(demo('pre_open'), 'Demo data');
+  assert.equal(demo('closed'), 'Demo data · Market closed · as of 10:44:50');
+  assert.equal(demo('unknown'), 'Demo data', 'a current synthetic subject reads Demo data alone, as synthetic futures do');
+  // The evidence line of a phased book is unchanged.
+  assert.equal(evidenceLine(book({ sessionPhase: 'closing_auction' }), ctx(bid(0))), 'Visible · 2,400 shares · as of 10:44:50');
+});

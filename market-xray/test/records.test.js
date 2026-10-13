@@ -12,6 +12,7 @@ import {
   shares, contracts, without, T, AS_OF, fut,
 } from './_support/builders.js';
 import { expectCode } from './_support/date-guard.js';
+import { RECORD_FIELDS } from '../src/codes.js';
 
 const CASES = [
   ['Instrument', makeInstrument, instrumentInput, ['id', 'exchange', 'segment', 'symbol', 'series', 'currency', 'tickSchedule', 'sourceId', 'provenance', 'availableAt']],
@@ -345,4 +346,21 @@ test('REC-30 every part of an error message is escaped and capped', async () => 
     related: [{ kind: hostileKind }], reasonCodes: ['near_level'], asOf: AS_OF, ruleVersion: 'r', sourceId: 't' };
   assert.throws(() => reviveRecord(JSON.stringify(setup)), (e) => e.code === 'bad_enum' && !e.message.includes('\n') && !e.message.includes('‮') && e.message.length < 900);
   assert.throws(() => makeQuote({ ...quoteInput(), [`k\n${'K'.repeat(5000)}`]: 1 }), (e) => e.field.length <= 200 && !e.field.includes('\n'));
+});
+
+test('REC-31 LiquiditySnapshot takes an optional sessionPhase, which survives recordToInput and reviveRecord', () => {
+  assert.deepEqual([...RECORD_FIELDS.LiquiditySnapshot.optional], ['sequence', 'sourceRef', 'sessionPhase']);
+  for (const phase of ['pre_open', 'continuous', 'closing_auction', 'post_close', 'closed', 'unknown']) {
+    const book = makeLiquiditySnapshot(snapshotInput({ sessionPhase: phase }));
+    assert.equal(book.sessionPhase, phase);
+    const input = recordToInput(book);
+    assert.equal(input.sessionPhase, phase);
+    assert.deepEqual(recordToInput(makeLiquiditySnapshot(input)), input, `${phase}: the constructor accepts its own input unchanged`);
+    assert.equal(reviveRecord(JSON.stringify(book)).sessionPhase, phase);
+  }
+  const plain = makeLiquiditySnapshot(snapshotInput());
+  assert.equal('sessionPhase' in plain, false, 'no phase is stored when none is given');
+  assert.equal('sessionPhase' in recordToInput(plain), false);
+  expectCode(assert, () => makeLiquiditySnapshot(snapshotInput({ sessionPhase: 'lunch' })), 'bad_enum');
+  expectCode(assert, () => makeLiquiditySnapshot(snapshotInput({ sessionPhase: null })), 'bad_enum');
 });

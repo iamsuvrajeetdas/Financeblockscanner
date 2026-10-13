@@ -2,6 +2,7 @@
 // text: renderers must insert them with textContent, never as HTML.
 import { formatPriceAt } from './price.js';
 import { formatDate } from './time.js';
+import { HISTORY_REASON_TEXT } from './history-reasons.js';
 
 export const SEP = ' · ';
 
@@ -19,6 +20,7 @@ export const LABELS = Object.freeze({
   now: 'Now',
   volume: 'Volume',
   futures: 'Futures context',
+  pastComparisons: 'Past comparisons',
 });
 
 export const TAGS = Object.freeze({
@@ -37,6 +39,7 @@ export const MISSING_LABELS = Object.freeze({
   VolumeProfile: 'Traded volume',
   VolumeContext: 'Volume',
   InstrumentContext: 'Futures context',
+  HistoricalMatchSet: 'Past comparisons',
 });
 
 export const STATUS = Object.freeze({
@@ -44,6 +47,9 @@ export const STATUS = Object.freeze({
   demo: 'Demo data',
   activeZone: 'Active zone',
 });
+
+/** Wording for session phases other than continuous, closed and unknown (src/session.js). */
+export const PHASE_TEXT = Object.freeze({ pre_open: 'pre-open auction', closing_auction: 'closing auction', post_close: 'post-close session' });
 
 /** Status words used inside evidence lines. */
 export const TEXT = Object.freeze({
@@ -81,6 +87,9 @@ export const REASON_TEXT = Object.freeze({
   profile_window: 'past profile window',
   contract_expired: 'contract expired',
   not_loaded: 'not loaded for this stock',
+  failed_validation: 'failed the record check',
+  market_closed: 'market closed',
+  ...HISTORY_REASON_TEXT,
 });
 
 export function reasonText(code) {
@@ -209,6 +218,8 @@ export const STATE_TEXT = Object.freeze({
   superseded: (n) => `Superseded by version ${n}`,
   withdrawn: () => 'Withdrawn by source',
   unavailable: (code) => `Unavailable${SEP}${reasonText(code)}`,
+  marketClosed: (time) => `Market closed${SEP}as of ${time}`,
+  livePhase: (phase) => `${STATUS.live}${SEP}${PHASE_TEXT[phase]}`,
 });
 
 export function demoWith(stateText) {

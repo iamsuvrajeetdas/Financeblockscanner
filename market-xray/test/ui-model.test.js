@@ -146,7 +146,7 @@ test('UI-4 missing evidence reads Unavailable with a reason, never a zero or a b
   assert.equal(row.chartOnly, 'Chart data only');
   const detail = buildDetail(setup, env());
   const missing = Object.fromEntries(detail.sections.filter((s) => s.missing).map((s) => [s.key, s.missing]));
-  for (const s of detail.sections.filter((x) => x.missing && x.key in { orders: 1, reported: 1, traded: 1, volume: 1, futures: 1 })) assert.equal(s.status, 'Demo data', s.key);
+  for (const s of detail.sections.filter((x) => x.missing && x.key in { orders: 1, reported: 1, traded: 1, volume: 1, futures: 1, history: 1 })) assert.equal(s.status, 'Demo data', s.key);
   assert.deepEqual(missing, {
     orders: 'Visible orders · Unavailable · not loaded for this stock',
     reported: 'Reported activity · Unavailable · not loaded for this stock',
@@ -154,7 +154,7 @@ test('UI-4 missing evidence reads Unavailable with a reason, never a zero or a b
     volume: 'Volume · Unavailable · not loaded for this stock',
     futures: 'Futures context · Unavailable · not loaded for this stock',
     chart: 'Unavailable · no bar data loaded',
-    history: 'Unavailable · history engine not built yet',
+    history: 'Past comparisons · Unavailable · not loaded for this stock',
   });
   for (const [path, s] of [...strings(screen), ...strings(detail)]) {
     assert.doesNotMatch(s, /\b(NaN|undefined|null|Infinity)\b|\[object/, path);

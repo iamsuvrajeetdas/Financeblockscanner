@@ -1,5 +1,8 @@
 // Every machine-readable code in one place. Wording lives in text.js.
-// This module imports nothing so the domain layer never depends on wording.
+// This module imports only ./history-codes.js, which imports nothing, so the
+// domain layer never depends on wording.
+
+import { HISTORY_ERROR_CODES, HISTORY_REASON_CODES, HISTORY_RECORD_FIELDS } from './history-codes.js';
 
 /** Error codes. SPEC.md has one row per code with an `err-<code>` anchor. */
 export const ERROR_CODES = Object.freeze({
@@ -39,6 +42,10 @@ export const ERROR_CODES = Object.freeze({
   invalid_primary: 'The setup primary level is missing, side-less, price-less or replaced.',
   not_known_at_asof: 'Evidence was not yet available at the as-of time.',
   not_display_kind: 'This kind has no display line.',
+  snapshot_date: 'A dated instrument list or universe snapshot was used for a date it does not cover.',
+  duplicate_key: 'Two entries in one list or snapshot share a key that must be unique.',
+  crossed_book: "An order book's best bid is at or above its best ask outside an auction phase.",
+  ...HISTORY_ERROR_CODES,
 });
 
 /** Reasons a piece of evidence is unavailable or not current. */
@@ -64,6 +71,9 @@ export const REASON_CODES = Object.freeze([
   'profile_window',
   'contract_expired',
   'not_loaded',
+  'failed_validation',
+  'market_closed',
+  ...HISTORY_REASON_CODES,
 ]);
 
 /** Reasons that claim a source answered. They can only be built for a connected source. */
@@ -92,7 +102,7 @@ export const RECORD_FIELDS = Object.freeze({
     ['invalidatedAt', 'expiresAt', 'sourceRef']),
   LiquiditySnapshot: fields(
     ['id', 'instrument', 'venue', 'unit', 'bids', 'asks', 'exchangeTime', 'receiveTime', 'snapshotSemantics', 'coverage', 'sourceId', 'provenance'],
-    ['sequence', 'sourceRef']),
+    ['sequence', 'sourceRef', 'sessionPhase']),
   InstitutionalActivity: fields(
     ['id', 'instrument', 'participant', 'classification', 'activityType', 'side', 'quantity', 'eventDate', 'publishedAt',
       'publicationTimeBasis', 'availableAt', 'sourceLink', 'sourceEventId', 'sourceEventIdBasis', 'sourceId', 'provenance'],
@@ -107,6 +117,7 @@ export const RECORD_FIELDS = Object.freeze({
   SetupCandidate: fields(
     ['id', 'instrument', 'direction', 'evidence', 'primary', 'related', 'reasonCodes', 'asOf', 'ruleVersion', 'sourceId'],
     ['provenance', 'sourceRef']),
+  ...HISTORY_RECORD_FIELDS,
 });
 
 /**

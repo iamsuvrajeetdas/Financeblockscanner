@@ -36,14 +36,14 @@ summarise the state in a few lines and continue with the first unblocked item in
 
 - **Slice 1, evidence core: done.** Typed, validated, deep-frozen evidence records with honest wording, synthetic fixtures, and drift, portability and demo tests. Two adversarial review rounds and a mutation check were applied. Details: `market-xray/STATUS.md`.
 - **Slice 1b, source probe: research done, real rows pending.** Every broker's documentation was read; NSE pages blocked automated access, so NSE facts are *reported* (from search excerpts) and need confirming in a browser. `probe/load.js` maps real files into slice 1 records and reports rejected rows by file line. Findings and contract conflicts: `market-xray/PROBE_1B.md`.
-- **Data route: Kite Connect.** `market-xray/adapters/kite/` has a local login helper (`npm run kite:login`), a session store with the 06:00 IST expiry, an account check (`kite:check`) and a dated instrument-list download (`kite:instruments`). The Kite app is currently the free **Personal** type: login works, but quotes, depth, WebSockets and candles need the **Connect** type.
+- **Data route: Kite Connect, connected 2026-10-12.** The Kite app (FINANCETX) is the **Connect** type with historical chart data, paid until **12 Nov 2026**. Login, `kite:check` (market data available) and `kite:instruments` all worked on 12 Oct: `market-xray/data/kite/` (gitignored) holds that day's NSE list (10,360 instruments) and NFO list (37,386; 653 futures). Real ticks vary by price band (₹0.01, ₹0.05, ₹0.10 and more). Log in each morning with `npm run kite:login`; the session ends at 06:00 IST.
 - **Slice 2, price-first UI: built on synthetic fixtures.** `market-xray/ui/` renders the DESIGN.md screen from slice 1 records: two lists, the exact primary level, its evidence and status on every row, a notice that says the demo setups are not qualified, not ranked and from no scan, and a detail with every level and evidence section. Run `npm run ui` in `market-xray/` and open `http://127.0.0.1:4174/ui/`. Plan, review amendments and acceptance: `market-xray/PLAN_SLICE2.md`; browser checks and screenshots: `market-xray/ui/VERIFICATION.md`. `orderflow-ui/` stays as the FIELD v3 reference.
 
 ## Decisions waiting on the user
 
 1. **Plan approval.** The slice 1 autoplan gate is still open: taste items d1–d9 took their defaults, and approval item `plan1` is pending. Reply grammar: `all`, tokens such as `d6b plan1a`, or `all except d6b`.
-2. **Kite secret and redirect.** The user adds `KITE_API_SECRET=` to `~/.config/market-xray/kite.env` themselves (the API key is already there) and sets the app's redirect URL to `http://127.0.0.1:8765/kite/callback`.
-3. **Kite app type.** Switching to Connect (500 credits per 30 days) is the user's purchase decision; only they can do it.
+2. **Kite secret and redirect.** Done 2026-10-12: key, regenerated secret and redirect URL set; the secret was entered through a hidden prompt, never stored in the repository.
+3. **Kite app type.** Done 2026-10-12: Connect with historical chart data, renewing 12 Nov 2026 (the user's subscription).
 4. **Audience and storage.** Kite's terms bar databases and permanent copies of API content, history included, unless Zerodha permits it. Is Market X-Ray a private tool for the user alone, and how will stored history (slice 3) be permitted?
 5. **Manual NSE files.** One day's bulk and block deal CSVs and the same day's CM and F&O UDiFF bhavcopies, downloaded by the user in a browser into an empty folder.
 6. **Browser confirmations.** NSE's terms of use and copyright page; the bulk and block column headers; the closing-auction and F&O hours; whether F&O bhavcopy volume and open interest count contracts or shares.
@@ -51,9 +51,9 @@ summarise the state in a few lines and continue with the first unblocked item in
 ## Next steps, in order
 
 1. **Slice 2: done 2026-10-12.** Acceptance answer: not yet. The screen reads clearly, but nothing on it is real, qualified or ranked (STATUS.md). Deferred screen work is listed in TODOS.md.
-2. **Kite login (after decision 2).** Run `npm run kite:login`, `kite:check` and `kite:instruments`. Then teach `probe/map.js` to take the Kite instrument list as the master, in place of the Upstox file it reads today (Zerodha's docs recommend storing that list, which suits dated tick snapshots).
+2. **Kite login: done 2026-10-12.** Next, teach `probe/map.js` to take the Kite instrument list in `data/kite/` as the master, in place of the Upstox file it reads today (Zerodha's docs recommend storing that list, which suits dated tick snapshots). Unblocked now.
 3. **Load real rows (after decision 5).** Run `probe/load.js` on the NSE files, fix the provisional column names it reports, and record the outcome in `PROBE_1B.md` and `DATA_CONTRACT.md`. One real disclosure row, one daily price row and one F&O row closes slice 1b.
-4. **Slice 4: first live adapter (after decision 3).** Kite WebSocket full mode (exact integer paise) into `Quote` and `LiquiditySnapshot`, following SPEC.md §11. Confirm the closing-auction session model first: it may change bucket ends for F&O stocks.
+4. **Slice 4: first live adapter (unblocked: Connect is active).** Kite WebSocket full mode (exact integer paise) into `Quote` and `LiquiditySnapshot`, following SPEC.md §11. Confirm the closing-auction session model first: it may change bucket ends for F&O stocks.
 5. **Slice 3: history engine (after decision 4).** Resolve storage permission before persisting any broker history.
 6. **Minor review follow-ups.** Twelve small items from the last probe review are listed in `market-xray/TODOS.md`; they are unblocked, as is teaching `probe/map.js` the Kite instrument-list columns from Zerodha's documentation before the first real download.
 

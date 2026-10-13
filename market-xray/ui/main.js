@@ -1,7 +1,9 @@
 // Entry point for the slice 2 screen on synthetic fixtures. It builds the view model,
 // renders it, and wires search, the phone focus buttons and the detail dialog. The
+// detail's Past comparisons come from the synthetic history fixtures (slice 3). The
 // screen time is the fixture time: nothing here reads the clock.
 import { candidates, FIXTURE_AS_OF, FIXTURE_POLICY, FIXTURE_REGISTRY } from '../src/fixtures.js';
+import { FIXTURE_HISTORY } from '../src/history-fixtures.js';
 import { buildScreen, buildDetail } from './model.js';
 import { renderScreen, renderDetail } from './render.js';
 import { COPY } from './copy.js';
@@ -36,7 +38,7 @@ function render() {
 function openDetail(setupId) {
   const setup = byId.get(setupId);
   if (setup === undefined) return;
-  renderDetail(doc, detailInner, buildDetail(setup, env));
+  renderDetail(doc, detailInner, buildDetail(setup, { ...env, ...(FIXTURE_HISTORY[setup.instrument.symbol] ? { history: FIXTURE_HISTORY[setup.instrument.symbol] } : {}) }));
   openerId = setupId;
   dialog.showModal();
   detailInner.querySelector('[data-action="close-detail"]').focus();

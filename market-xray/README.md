@@ -1,6 +1,6 @@
 # Market X-Ray — evidence core
 
-The Market X-Ray evidence core: typed, validated evidence records for Indian stocks, with honest wording for each, plus the slice 2 screen built on them, the slice 1b probe loader and Kite Connect login tooling. Everything runs on synthetic data; no market data has been loaded. For the project overview and the next steps, see the repository [README](../README.md) and [HANDOFF.md](../HANDOFF.md).
+The Market X-Ray evidence core: typed, validated evidence records for Indian stocks, with honest wording for each, plus the slice 2 screen built on them, the slice 3 same-stock history engine, the slice 4 read-only live lookup, private storage for daily bars, the slice 1b probe loader and Kite Connect tooling. The demo screen runs on synthetic data; the real-data commands below are built and tested but have not yet run against Kite or Supabase (STATUS.md). For the project overview and the next steps, see the repository [README](../README.md) and [HANDOFF.md](../HANDOFF.md).
 
 ## Start
 
@@ -14,15 +14,33 @@ npm run ui
 TZ=UTC node --test test/price.test.js
 ```
 
-`npm test` runs every test under UTC, New York and St John's time. `npm run demo` prints each synthetic fixture as it would read on screen. `npm run ui` serves the slice 2 screen at `http://127.0.0.1:4174/ui/`. The last line runs one test file.
+`npm test` runs every test under UTC, New York and St John's time. `npm run demo` prints each synthetic fixture and the demo history as they would read on screen. `npm run ui` serves the slice 2 screen at `http://127.0.0.1:4174/ui/`. The last line runs one test file.
+
+## Commands with real data
+
+Each needs the Kite login of the day (`npm run kite:login`, valid until 06:00 IST) or the store settings described in STORAGE.md. None runs from tests.
+
+| Command | What it does |
+|---|---|
+| `npm run kite:login`, `kite:check` | Log in to Kite yourself in the browser; check the session and market-data access. |
+| `npm run kite:instruments` | Save today's NSE and NFO instrument lists by validity date, with a sidecar (MASTER.md). |
+| `npm run kite:universe` | Seal the day's F&O-stock universe into `data/universe/` (MASTER.md). |
+| `npm run storage:ack` | Acknowledge the Kite storage caveat once, in a terminal, and record the Supabase region (STORAGE.md). |
+| `npm run storage:check -- --store local\|supabase` | Read-only health and security check of a store. |
+| `npm run storage:purge -- --store local\|supabase\|both` | List row counts; with `--yes`, delete every stored row. |
+| `npm run secret:set -- supabase` | Replace the saved Supabase secret key at a hidden prompt (rotation only). |
+| `npm run bars:fetch -- --store local\|supabase` | Fetch final Kite day candles for the universe into the store; `--dry-run` prints the plan. |
+| `npm run history -- --store local\|supabase --universe` | Build and cache same-stock comparisons from stored bars; `--show S` prints one panel. |
+| `npm run live` | The read-only live lookup at `http://127.0.0.1:4175/ui/live.html`; `--once --symbols A,B` prints one snapshot; `--store` adds cached history. |
 
 ## Honesty rules
 
 - Executed volume, visible orders, chart estimates and reported activity are separate record kinds, and each has its own label.
 - A chart zone never reads as orders, and a reported price never becomes a live level.
-- Synthetic data always says `Demo data`; `Live` needs a current, observed book or quote.
+- Synthetic data always says `Demo data`; `Live` needs a current, observed quote, or an observed book in continuous trading.
 - Missing data reads `Unavailable · <reason>`, never zero, and a "no match" must come from a connected source.
-- Nothing reads the clock: every state is computed at an explicit `asOf`.
+- Past comparisons are price changes before costs, with counts; they are never padded, and never wins, probabilities or forecasts.
+- Nothing in `src/` reads the clock: every state is computed at an explicit `asOf`.
 
 ## Use
 
@@ -39,10 +57,16 @@ Bad input throws a `ContractError` that names the field, value, rule, fix and SP
 
 | Path | What it holds |
 |---|---|
-| `src/` | `index.js` (public API), records in `evidence.js`, wording in `text.js` and `display.js`, sources, fixtures |
-| `ui/` | The slice 2 screen: `model.js` (view model), `render.js` (DOM, `textContent` only), `copy.js`, `main.js`, page, fonts, `VERIFICATION.md`, screenshots |
+| `src/` | `index.js` (public API), records in `evidence.js`, wording in `text.js` and `display.js`, sources, fixtures; session phases in `session.js`; the slice 3 history modules (`bars.js`, `calendar.js`, `comparison-definition.js`, `features.js`, `matcher.js`, `outcomes.js`, `comparison.js`, `comparison-display.js`, `history-*.js`, `exact.js`) |
+| `ui/` | The slice 2 screen: `model.js` (view model), `sections.js` (evidence sections shared with the lookup), `render.js` (DOM, `textContent` only), `history-render.js` (Past comparisons), `copy.js`, `main.js`, page, fonts, `VERIFICATION.md`, screenshots |
+| `ui/live.html`, `ui/live-*.js`, `ui/live.css` | The slice 4 live lookup page |
+| `adapters/kite/` | Kite login, account check, dated instrument lists and the F&O-stock universe (`npm run kite:login`, `kite:check`, `kite:instruments`, `kite:universe`; MASTER.md); day candles (`bars:fetch`); the live adapter, stream, store and server (`npm run live`) |
+| `adapters/storage/`, `adapters/supabase/`, `adapters/secrets/` | The local and Supabase stores, the PostgREST client, the storage commands, and the hidden-prompt secret and acknowledgement tools (STORAGE.md) |
+| `adapters/csv.js`, `adapters/errors.js` | The CSV reader shared with the probe; adapter error codes |
+| `jobs/` | `history.js`: the history job (`npm run history`) |
+| `storage/migrations/` | `001_init.sql` (schema `market_xray`) and `900_drop.sql` |
 | `test/`, `examples/` | One test file per module plus drift, portability, demo and UI tests; the demo script |
 | `STATUS.md`, `SPEC.md`, `DATA_CONTRACT.md` | What exists and what is next; rules and API; records, sources and claims |
+| `MASTER.md`, `STORAGE.md` | The instrument master and universe rules; the storage user guide |
 | `PROBE_1B.md`, `probe/` | Source feasibility findings and the loader that maps real files into records |
-| `adapters/kite/` | Kite login, account check and instrument-list download (`npm run kite:login`, `kite:check`, `kite:instruments`) |
-| `TODOS.md`, `PLAN_SLICE1.md`, `PLAN_SLICE2.md` | Deferred work by slice; the reviewed plans and decisions |
+| `TODOS.md`, `PLAN_SLICE1.md` to `PLAN_SLICE4.md` | Deferred work by slice; the reviewed plans and decisions |

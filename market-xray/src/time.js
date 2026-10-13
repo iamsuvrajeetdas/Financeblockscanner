@@ -149,6 +149,29 @@ export function formatHM(ms) {
   return `${pad2(p.hour)}:${pad2(p.minute)}`;
 }
 
+/** The last instant parseInstant can read back: 9999-12-31T23:59:59.999 IST. */
+const MAX_IST_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999) - IST_OFFSET_MS;
+
+/**
+ * An epoch-millisecond instant as strict ISO 8601 in IST: "2026-10-13T11:02:04.350+05:30",
+ * with milliseconds only when they are not zero. The text always round-trips through parseInstant.
+ * @param {number} ms a non-negative safe integer, at most 9999-12-31T23:59:59.999+05:30
+ */
+export function formatIstInstant(ms) {
+  if (!Number.isSafeInteger(ms) || ms < 0 || ms > MAX_IST_MS) {
+    throw new ContractError({
+      kind: 'Time', field: 'ms', code: 'bad_timestamp', got: ms,
+      problem: Number.isSafeInteger(ms) && ms > MAX_IST_MS ? 'instant is after the year 9999' : 'instant is not a non-negative safe integer of milliseconds',
+      expected: 'epoch milliseconds from 0 to 9999-12-31T23:59:59.999+05:30',
+      hint: 'Pass whole epoch milliseconds, for example from parseInstant().',
+    });
+  }
+  const p = istParts(ms);
+  const millis = ms % 1000;
+  const fraction = millis === 0 ? '' : `.${String(millis).padStart(3, '0')}`;
+  return `${istDate(ms)}T${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}${fraction}+05:30`;
+}
+
 /**
  * Time of `ms` shown relative to `asOfMs`, in IST: "10:42:03" on the same day,
  * "09 Oct 10:42:03" on another day this year, "09 Oct 2025 10:42:03" otherwise.

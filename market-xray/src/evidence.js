@@ -11,6 +11,13 @@ import { parseInstant, istDate, istInstant, istParts } from './time.js';
 import { makeInstrument, instrumentKey, tickSizeOn, assertTickAligned, asInstrument } from './instrument.js';
 import { checkShape, safeText, oneOf, instant, date, safeInt, httpsLink, inOrder, availableAfter, sourceRef, plainInput, keyPart } from './validate.js';
 import { sourceConnectionFor } from './sources.js';
+import { SESSION_PHASES, AUCTION_PHASES } from './session.js';
+import { makeDailyBarSeries } from './bars.js';
+import { makeComparisonDefinition } from './comparison-definition.js';
+import { makePriceVolumeEvent } from './features.js';
+import { makeHistoricalMatchSet } from './matcher.js';
+import { makeEventOutcome } from './outcomes.js';
+import { matchSetStaleReason, matchSetPartialReason, MATCH_SET_HISTORICAL_REASON } from './history-state.js';
 
 export { makeInstrument, instrumentKey, tickSizeOn };
 
@@ -30,6 +37,7 @@ export { makeInstrument, instrumentKey, tickSizeOn };
  * @typedef {{ price: Price, quantity: number, orderCount?: number }} BookLevel
  * @typedef {{ kind: 'LiquiditySnapshot', instrument: Instrument, venue: string, unit: 'shares' | 'contracts', bids: BookLevel[], asks: BookLevel[],
  *   exchangeTime: string, receiveTime: string, snapshotSemantics: 'snapshot', sequence?: number,
+ *   sessionPhase?: 'pre_open' | 'continuous' | 'closing_auction' | 'post_close' | 'closed' | 'unknown',
  *   coverage: { bid: Coverage & { truncated: boolean }, ask: Coverage & { truncated: boolean } } }} LiquiditySnapshot
  * @typedef {{ kind: 'InstitutionalActivity', instrument: Instrument, participant: string,
  *   classification: { value: 'unknown' | 'institutional' | 'non_institutional', source?: string }, activityType: 'transaction' | 'holding',
@@ -53,20 +61,26 @@ export { makeInstrument, instrumentKey, tickSizeOn };
  * @typedef {{ kind: 'SetupCandidate', instrument: Instrument, direction: 'buying' | 'selling', evidence: object[], related: InstitutionalActivity[],
  *   primary: { recordId: string, selector?: { side: 'bid' | 'ask', index?: number } }, primaryLevel: Level, reasonCodes: string[], asOf: string,
  *   ruleVersion: string }} SetupCandidate
- * @typedef {{ maxDepthAgeMs: number, maxQuoteAgeMs: number, maxFuturesAgeMs: number, maxVolumeContextAgeMs: number, latestSessionDate?: string }} Policy
+ * @typedef {{ maxDepthAgeMs: number, maxQuoteAgeMs: number, maxFuturesAgeMs: number, maxVolumeContextAgeMs: number, latestSessionDate?: string,
+ *   latestFinalBarDate?: string }} Policy
  * @typedef {{ asOf?: string, policy?: Policy, related?: InstitutionalActivity[], selector?: { side: 'bid' | 'ask', index?: number } }} Ctx
  * @typedef {{ state: 'unavailable' | 'superseded' | 'expired' | 'stale' | 'partial' | 'historical' | 'current',
  *   reason: { code: string | null, [key: string]: unknown }, demo: boolean }} StateResult
  */
 
 /** Bump whenever a record's required fields change. */
-export const CONTRACT_VERSION = '1';
+export const CONTRACT_VERSION = '2';
 
-/** Record kinds implemented in slice 1. DATA_CONTRACT.md has a row for each. */
+/** Record kinds implemented in slices 1 and 3. DATA_CONTRACT.md has a row for each. */
 export const RECORD_KINDS = Object.freeze([
   'Instrument', 'Quote', 'ChartZone', 'LiquiditySnapshot', 'InstitutionalActivity',
   'VolumeContext', 'VolumeProfile', 'InstrumentContext', 'SetupCandidate',
+  'DailyBarSeries', 'PriceVolumeEvent', 'ComparisonDefinition', 'HistoricalMatchSet', 'EventOutcome',
 ]);
+
+/** Kinds with a display line and an evidence state. Every other kind throws not_display_kind. */
+export const DISPLAY_KINDS = Object.freeze(['Quote', 'ChartZone', 'LiquiditySnapshot', 'InstitutionalActivity', 'VolumeContext', 'VolumeProfile',
+  'InstrumentContext', 'HistoricalMatchSet', 'Unavailable']);
 
 /**
  * Proposed, unvalidated freshness limits. Callers must supply latestSessionDate
@@ -83,7 +97,8 @@ export const SESSION = Object.freeze({ startHour: 9, startMinute: 15, endHour: 1
 
 const PROVENANCE = ['synthetic', 'observed'];
 const CTX_KEYS = ['asOf', 'policy', 'related', 'selector'];
-const POLICY_KEYS = ['maxDepthAgeMs', 'maxQuoteAgeMs', 'maxFuturesAgeMs', 'maxVolumeContextAgeMs', 'latestSessionDate'];
+const POLICY_KEYS = ['maxDepthAgeMs', 'maxQuoteAgeMs', 'maxFuturesAgeMs', 'maxVolumeContextAgeMs', 'latestSessionDate', 'latestFinalBarDate'];
+const POLICY_DATE_KEYS = ['latestSessionDate', 'latestFinalBarDate'];
 
 // ---------------------------------------------------------------- helpers
 
@@ -146,12 +161,17 @@ export function isKnownAsOf(record, asOf) {
 }
 
 function readPolicy(where, policy) {
-  checkShape(`${where}.policy`, policy, ['maxDepthAgeMs', 'maxQuoteAgeMs', 'maxFuturesAgeMs', 'maxVolumeContextAgeMs'], ['latestSessionDate']);
+  checkShape(`${where}.policy`, policy, ['maxDepthAgeMs', 'maxQuoteAgeMs', 'maxFuturesAgeMs', 'maxVolumeContextAgeMs'], POLICY_DATE_KEYS);
   for (const key of POLICY_KEYS) {
-    if (key === 'latestSessionDate') continue;
+    if (POLICY_DATE_KEYS.includes(key)) continue;
     safeInt(`${where}.policy`, key, policy[key], undefined, { min: 0 });
   }
   if (policy.latestSessionDate !== undefined) date(`${where}.policy`, 'latestSessionDate', policy.latestSessionDate);
+  if (policy.latestFinalBarDate !== undefined) date(`${where}.policy`, 'latestFinalBarDate', policy.latestFinalBarDate);
+  if (policy.latestFinalBarDate !== undefined && policy.latestSessionDate !== undefined && policy.latestFinalBarDate > policy.latestSessionDate) {
+    throw new ContractError({ kind: `${where}.policy`, field: 'latestFinalBarDate', code: 'time_order', problem: 'the latest final daily bar is after the latest completed session',
+      got: policy.latestFinalBarDate, expected: `on or before ${policy.latestSessionDate}`, hint: "A session's daily bar is final only after the session completes." });
+  }
   return policy;
 }
 
@@ -181,6 +201,13 @@ export function readCtx(where, ctx, required = []) {
     if (value.policy.latestSessionDate > asOfDate) {
       throw new ContractError({ kind: where, field: 'ctx.policy.latestSessionDate', code: 'time_order', problem: 'the latest completed session is after asOf',
         got: value.policy.latestSessionDate, expected: `on or before ${asOfDate}`, hint: 'When replaying history, pass the calendar as it stood at asOf.' });
+    }
+  }
+  if (value.asOf !== undefined && value.policy !== undefined && value.policy.latestFinalBarDate !== undefined) {
+    const asOfDate = istDate(parseInstant(value.asOf));
+    if (value.policy.latestFinalBarDate > asOfDate) {
+      throw new ContractError({ kind: where, field: 'ctx.policy.latestFinalBarDate', code: 'time_order', problem: 'the latest final daily bar is after asOf',
+        got: value.policy.latestFinalBarDate, expected: `on or before ${asOfDate}`, hint: 'When replaying history, pass the calendar as it stood at asOf.' });
     }
   }
   return value;
@@ -283,10 +310,18 @@ export function makeLiquiditySnapshot(rawInput) {
   out.receiveTime = instant(kind, 'receiveTime', input.receiveTime, id);
   availableAfter(kind, 'receiveTime', out.exchangeTime, out.receiveTime, id, 'the exchange time');
   out.snapshotSemantics = oneOf(kind, 'snapshotSemantics', input.snapshotSemantics, ['snapshot'], id);
+  if (input.sessionPhase !== undefined) out.sessionPhase = oneOf(kind, 'sessionPhase', input.sessionPhase, SESSION_PHASES, id);
   if (input.sequence !== undefined) out.sequence = safeInt(kind, 'sequence', input.sequence, id, { min: 0 });
   const onDate = istDate(parseInstant(out.exchangeTime));
   out.bids = readLevels(kind, 'bids', input.bids, out.instrument, onDate, id);
   out.asks = readLevels(kind, 'asks', input.asks, out.instrument, onDate, id);
+  // Only call-auction books (and books whose phase is unknown or not given) may cross.
+  if (out.sessionPhase !== undefined && !AUCTION_PHASES.includes(out.sessionPhase) && out.sessionPhase !== 'unknown'
+    && out.bids.length > 0 && out.asks.length > 0 && comparePrice(out.bids[0].price, out.asks[0].price) >= 0) {
+    throw new ContractError({ kind, field: 'bids[0].price', code: 'crossed_book', id, problem: `best bid is at or above best ask during ${out.sessionPhase}`,
+      got: `${formatPrice(out.bids[0].price)} / ${formatPrice(out.asks[0].price)}`, expected: 'best bid below best ask outside pre_open, closing_auction and unknown',
+      hint: 'Only call-auction books can cross; check the session phase or drop this snapshot.' });
+  }
   checkShape(`${kind}.coverage`, input.coverage, ['bid', 'ask'], [], id);
   out.coverage = {
     bid: coverage(kind, 'coverage.bid', input.coverage.bid, id, { withTruncation: true }),
@@ -583,7 +618,7 @@ export function makeInstrumentContext(rawInput) {
   return register(out);
 }
 
-const MISSING_KINDS = RECORD_KINDS.filter((k) => !['Instrument', 'SetupCandidate'].includes(k));
+const MISSING_KINDS = RECORD_KINDS.filter((k) => !['Instrument', 'SetupCandidate', 'DailyBarSeries', 'PriceVolumeEvent', 'ComparisonDefinition', 'EventOutcome'].includes(k));
 const CONNECTIONS = ['synthetic', 'observed'];
 
 function checkProvenanceMatches(provenance, sourceConnection) {
@@ -791,6 +826,7 @@ const STATE_RULES = [
   function staleRule(s, env) {
     const p = env.policy;
     const age = (time) => env.asOfMs - parseInstant(time);
+    if (s.kind === 'LiquiditySnapshot' && s.sessionPhase === 'closed') return { state: 'stale', reason: { code: 'market_closed' } };
     if (s.kind === 'LiquiditySnapshot' && age(s.exchangeTime) > p.maxDepthAgeMs) return { state: 'stale', reason: { code: 'stale' } };
     if (s.kind === 'Quote' && age(s.exchangeTime) > p.maxQuoteAgeMs) return { state: 'stale', reason: { code: 'stale' } };
     if (s.kind === 'InstrumentContext' && age(s.observedAt) > p.maxFuturesAgeMs) return { state: 'stale', reason: { code: 'stale' } };
@@ -807,6 +843,10 @@ const STATE_RULES = [
         return { state: 'stale', reason: { code: 'stale' } };
       }
     }
+    if (s.kind === 'HistoricalMatchSet') {
+      const hit = matchSetStaleReason(s, p);
+      if (hit) return { state: 'stale', reason: hit };
+    }
     return null;
   },
   function partialRule(s, env) {
@@ -816,11 +856,16 @@ const STATE_RULES = [
     }
     if ((s.kind === 'InstrumentContext' || s.kind === 'VolumeContext') && s.coverage.observed < s.coverage.expected) return { state: 'partial', reason: { code: 'below_expected' } };
     if (s.kind === 'VolumeProfile' && s.coveredQuantity.value < s.totalQuantity.value) return { state: 'partial', reason: { code: 'covered_below_total' } };
+    if (s.kind === 'HistoricalMatchSet') {
+      const hit = matchSetPartialReason(s);
+      if (hit) return { state: 'partial', reason: hit };
+    }
     return null;
   },
   function historicalRule(s) {
     if (s.kind === 'InstitutionalActivity') return { state: 'historical', reason: { code: 'reported_history' } };
     if (s.kind === 'VolumeProfile') return { state: 'historical', reason: { code: 'profile_window' } };
+    if (s.kind === 'HistoricalMatchSet') return { state: 'historical', reason: { code: MATCH_SET_HISTORICAL_REASON } };
     return null;
   },
 ];
@@ -844,7 +889,7 @@ export function assertStateResult(result, subject, where) {
  */
 export function evidenceState(subject, ctx) {
   assertRegistered(subject, 'evidenceState');
-  if (subject.kind === 'Instrument' || subject.kind === 'SetupCandidate') {
+  if (!DISPLAY_KINDS.includes(subject.kind)) {
     throw new ContractError({ kind: 'evidenceState', field: 'subject', code: 'not_display_kind', id: subject.id,
       problem: `${subject.kind} has no evidence state`, got: subject.kind, expected: 'an evidence record or Unavailable value', hint: 'Ask for the state of its evidence instead.' });
   }
@@ -1019,6 +1064,11 @@ const CONSTRUCTORS = Object.freeze({
   VolumeProfile: makeVolumeProfile,
   InstrumentContext: makeInstrumentContext,
   SetupCandidate: makeSetupCandidate,
+  DailyBarSeries: makeDailyBarSeries,
+  PriceVolumeEvent: makePriceVolumeEvent,
+  ComparisonDefinition: makeComparisonDefinition,
+  HistoricalMatchSet: makeHistoricalMatchSet,
+  EventOutcome: makeEventOutcome,
 });
 
 function toPlain(value) {

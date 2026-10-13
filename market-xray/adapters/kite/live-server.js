@@ -1,0 +1,359 @@
+// The local server behind ui/live.html, bound to 127.0.0.1 only. It serves whitelisted
+// files from ui/ and src/ and three same-origin JSON endpoints plus one event stream.
+// Requests with a foreign Host (421) or Origin (403), cross-site fetches of /api/* (403)
+// and any method but GET (405) are refused. Payloads carry observed records as JSON, the
+// feed and coverage state, and the stock's cached past comparison read through an
+// injected history provider; they never carry a key or a token. Nothing is written.
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PROPOSED_POLICY, parseDate, istDate } from '../../src/index.js';
+import { formatIstInstant } from '../../src/time.js';
+import { isUnsafeChar } from '../../src/errors.js';
+
+/** The only address the server binds. */
+export const LIVE_HOST = '127.0.0.1';
+/** The default port. */
+export const LIVE_PORT = 4175;
+/** Event-stream timings and the client limit. */
+export const SSE = Object.freeze({ intervalMs: 1000, retryMs: 2000, maxClients: 8 });
+/** A stock's past comparison (and the latest final bar date) is read from the store at most once per this many milliseconds. */
+export const HISTORY_CACHE_MS = 300000;
+/** The payload format version (the `v` key). */
+export const LIVE_PAYLOAD_VERSION = 1;
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const TEXT_CAP = 80;
+const POLICY_KEYS = Object.freeze(['maxDepthAgeMs', 'maxQuoteAgeMs', 'maxFuturesAgeMs', 'maxVolumeContextAgeMs', 'latestSessionDate', 'latestFinalBarDate']);
+const NAME = '[a-z0-9-]+';
+/** Whitelisted files: a lower-case name of letters, digits and hyphens, in one folder, with one of these extensions. */
+const STATIC_ROUTES = Object.freeze([
+  { pattern: new RegExp(`^/ui/(${NAME})[.](html|js|css|svg)$`), dir: 'ui' },
+  { pattern: new RegExp(`^/ui/fonts/(${NAME})[.](ttf)$`), dir: join('ui', 'fonts') },
+  { pattern: new RegExp(`^/src/(${NAME})[.](js)$`), dir: 'src' },
+]);
+const CONTENT_TYPES = Object.freeze({
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', ttf: 'font/ttf',
+});
+const JSON_TYPE = 'application/json; charset=utf-8';
+const BASE_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "frame-ancestors 'none'",
+  'Cross-Origin-Resource-Policy': 'same-origin',
+});
+const API_HEADERS = Object.freeze({ ...BASE_HEADERS, 'Cache-Control': 'no-store' });
+const SAME_SITE = Object.freeze(['same-origin', 'none']);
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const instantOrNull = (ms) => (Number.isSafeInteger(ms) && ms >= 0 ? formatIstInstant(ms) : null);
+
+/**
+ * Display text from adapter state: unsafe characters (controls, bidi, invisible marks)
+ * removed and at most 80 characters kept. null for nothing left.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function cleanText(value) {
+  if (value === null || value === undefined) return null;
+  let out = '';
+  for (const ch of String(value)) {
+    if (isUnsafeChar(ch.codePointAt(0))) continue;
+    if (out.length + ch.length > TEXT_CAP) break;
+    out += ch;
+  }
+  return out === '' ? null : out;
+}
+
+/**
+ * The Unavailable value sent when no past comparison is cached for the stock.
+ * @param {boolean} connected whether a store is configured
+ */
+export function missingHistory(connected) {
+  return { kind: 'Unavailable', missingKind: 'HistoricalMatchSet', record: null, reasonCode: connected ? 'not_loaded' : 'not_connected', provenance: 'observed' };
+}
+
+function checkJson(check, withSymbol) {
+  const out = { kind: cleanText(check.kind), code: cleanText(check.code) ?? 'unknown', field: cleanText(check.field) };
+  if (withSymbol) out.symbol = cleanText(check.symbol);
+  return out;
+}
+
+/** The feed part of a payload. `feed.status()` gives the stream status plus restOnly, sessionExpiresAtMs and clockSkewMs. */
+function feedJson(feed, nowMs, dayStatus) {
+  const f = feed && typeof feed.status === 'function' ? feed.status() : { state: 'idle' };
+  const expiresMs = Number.isSafeInteger(f.sessionExpiresAtMs) ? f.sessionExpiresAtMs : null;
+  return {
+    state: f.state,
+    since: instantOrNull(f.since),
+    attempt: Number.isSafeInteger(f.attempt) && f.attempt >= 0 ? f.attempt : 0,
+    nextRetryAt: instantOrNull(f.nextRetryAt),
+    lastMessageAt: instantOrNull(f.lastMessageAt),
+    lastError: cleanText(f.lastError),
+    restOnly: f.restOnly === true,
+    session: { expiresAt: instantOrNull(expiresMs), expired: f.state === 'session_expired' || (expiresMs !== null && nowMs >= expiresMs) },
+    clockSkewMs: Number.isSafeInteger(f.clockSkewMs) ? f.clockSkewMs : null,
+    dayStatus,
+  };
+}
+
+/** Observed source ids of a registry, as { id: 'observed' }. */
+function observedConnections(registry) {
+  const out = {};
+  for (const source of registry.sources) if (source.connection === 'observed') out[source.id] = 'observed';
+  return out;
+}
+
+const toJson = (value) => JSON.parse(JSON.stringify(value));
+
+/**
+ * One payload of the lookup, as plain JSON: { v, asOf, registry, policy, feed, universe, stock }.
+ * Free text is capped at 80 characters without unsafe characters; records are sent as
+ * their JSON and rebuilt by the page with reviveRecord. Never holds a key or a token.
+ * @param {{ store: object, feed: object, clock: { now: () => number }, symbol?: string | null, history?: object,
+ *   registry: object, policy: object }} args store is a live store (createLiveStore) or the same interface
+ */
+export function livePayload({ store, feed, clock, symbol = null, history, registry, policy }) {
+  const nowMs = clock.now();
+  const summary = store.summary();
+  const payload = {
+    v: LIVE_PAYLOAD_VERSION,
+    asOf: formatIstInstant(nowMs),
+    registry: { mode: 'live', connections: observedConnections(registry) },
+    policy: Object.fromEntries(POLICY_KEYS.filter((key) => policy[key] !== undefined).map((key) => [key, policy[key]])),
+    feed: feedJson(feed, nowMs, store.dayStatus()),
+    universe: {
+      date: summary.date, stocks: summary.stocks, withQuote: summary.withQuote, withBook: summary.withBook, withFutures: summary.withFutures,
+      excluded: summary.excluded.map((entry) => checkJson(entry, true)),
+    },
+    stock: null,
+  };
+  if (symbol !== null && symbol !== undefined) {
+    const found = store.stock(symbol);
+    if (found !== null) {
+      payload.stock = {
+        symbol: cleanText(found.symbol),
+        records: found.records.map(toJson),
+        checks: found.checks.map((check) => checkJson(check, false)),
+        history: history === undefined ? missingHistory(false) : toJson(history),
+      };
+    }
+  }
+  return payload;
+}
+
+/** Replace every given secret in a text (a last guard: payloads never hold one). */
+function withoutSecrets(text, secrets) {
+  let out = text;
+  for (const secret of secrets) if (typeof secret === 'string' && secret.length >= 6) out = out.split(secret).join('***');
+  return out;
+}
+
+/**
+ * Create the server. Nothing listens until listen().
+ * @param {{ root?: string, store: object, feed?: object, clock?: { now: () => number }, registry: object,
+ *   policyFor?: (nowMs: number) => object, historyProvider?: { connected: boolean, forSymbol: (symbol: string) => Promise<object | null>,
+ *   latestFinalBarDate: () => Promise<string | null> } | null, host?: string, port?: number, sse?: typeof SSE,
+ *   setIntervalImpl?: Function, clearIntervalImpl?: Function, secrets?: string[], log?: (line: string) => void }} options
+ * @returns {{ listen: () => Promise<{ port: number }>, close: () => Promise<void> }}
+ */
+export function createLiveServer(options = /** @type {any} */ ({})) {
+  const {
+    root = ROOT, store, feed, clock = { now: () => Date.now() }, registry, policyFor = () => ({ ...PROPOSED_POLICY }), historyProvider = null,
+    host = LIVE_HOST, port = LIVE_PORT, sse = SSE, setIntervalImpl = (fn, ms) => setInterval(fn, ms), clearIntervalImpl = (id) => clearInterval(id),
+    secrets = [], log = (line) => console.error(line),
+  } = options;
+  if (host !== LIVE_HOST) throw new Error(`the live server binds to ${LIVE_HOST} only, never ${String(host).slice(0, 40)}`);
+  if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new TypeError(`port must be an integer from 0 to 65535 (got ${port})`);
+  if (!isObject(store) || typeof store.stock !== 'function' || typeof store.summary !== 'function' || typeof store.symbols !== 'function') {
+    throw new TypeError('createLiveServer needs a live store');
+  }
+  if (!isObject(registry) || !Array.isArray(registry.sources)) throw new TypeError('createLiveServer needs the live source registry');
+  const server = createServer((req, res) => {
+    handle(req, res).catch((error) => {
+      log(`kite-live: request failed (${cleanText(error && error.message) ?? 'unknown error'})`);
+      if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
+      else res.end();
+    });
+  });
+  const clients = new Set();
+  const historyCache = new Map();
+  let finalCache = null;
+  let boundPort = null;
+
+  // ---------------------------------------------------------------- history and policy
+
+  function historyFor(symbol, nowMs) {
+    if (historyProvider === null || historyProvider === undefined || historyProvider.connected !== true) return Promise.resolve(missingHistory(false));
+    const hit = historyCache.get(symbol);
+    if (hit !== undefined && nowMs - hit.at < HISTORY_CACHE_MS) return hit.promise;
+    const promise = Promise.resolve()
+      .then(() => historyProvider.forSymbol(symbol))
+      .then((value) => (isObject(value) ? value : missingHistory(true)), (error) => {
+        log(`kite-live: past comparison of ${cleanText(symbol)} not read (${cleanText(error && error.message) ?? 'unknown error'})`);
+        return missingHistory(true);
+      });
+    historyCache.set(symbol, { at: nowMs, promise });
+    return promise;
+  }
+
+  function finalDateFor(nowMs) {
+    if (historyProvider === null || historyProvider === undefined || historyProvider.connected !== true) return Promise.resolve(null);
+    if (finalCache !== null && nowMs - finalCache.at < HISTORY_CACHE_MS) return finalCache.promise;
+    const promise = Promise.resolve()
+      .then(() => historyProvider.latestFinalBarDate())
+      .then((value) => {
+        if (typeof value !== 'string') return null;
+        try { return parseDate(value); } catch { return null; }
+      }, (error) => {
+        log(`kite-live: latest final bar date not read (${cleanText(error && error.message) ?? 'unknown error'})`);
+        return null;
+      });
+    finalCache = { at: nowMs, promise };
+    return promise;
+  }
+
+  async function policyAt(nowMs) {
+    const policy = { ...policyFor(nowMs) };
+    const finalDate = await finalDateFor(nowMs);
+    // A final bar is never after today's IST date; a store that says otherwise is ignored.
+    if (finalDate !== null && finalDate <= istDate(nowMs)) {
+      policy.latestSessionDate = finalDate;
+      policy.latestFinalBarDate = finalDate;
+    }
+    return policy;
+  }
+
+  async function payloadText(symbol) {
+    const nowMs = clock.now();
+    const [policy, history] = await Promise.all([policyAt(nowMs), symbol === null ? undefined : historyFor(symbol, nowMs)]);
+    return withoutSecrets(JSON.stringify(livePayload({ store, feed, clock: { now: () => nowMs }, symbol, history, registry, policy })), secrets);
+  }
+
+  // ---------------------------------------------------------------- responses
+
+  function sendJson(res, status, body, extra = {}) {
+    const text = withoutSecrets(JSON.stringify(body), secrets);
+    res.writeHead(status, { ...API_HEADERS, 'Content-Type': JSON_TYPE, ...extra });
+    res.end(text);
+  }
+
+  async function sendFile(res, route, name, ext) {
+    let body;
+    try {
+      body = await readFile(join(root, route.dir, `${name}.${ext}`));
+    } catch {
+      sendJson(res, 404, { error: 'not_found' });
+      return;
+    }
+    res.writeHead(200, { ...BASE_HEADERS, 'Content-Type': CONTENT_TYPES[ext] });
+    res.end(body);
+  }
+
+  function dropClient(client) {
+    if (!clients.has(client)) return;
+    clients.delete(client);
+    clearIntervalImpl(client.timer);
+    try { client.res.end(); } catch { /* already closed */ }
+  }
+
+  function openEvents(req, res, symbol) {
+    if (clients.size >= sse.maxClients) {
+      sendJson(res, 503, { error: 'too_many_clients' });
+      return;
+    }
+    res.writeHead(200, { ...API_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
+    res.write(`retry: ${sse.retryMs}\n\n`);
+    const client = { res, timer: null, busy: false };
+    clients.add(client);
+    const tick = () => {
+      if (client.busy || !clients.has(client)) return;
+      client.busy = true;
+      payloadText(symbol).then((text) => {
+        if (clients.has(client)) res.write(`event: stock\ndata: ${text}\n\n`);
+      }, (error) => {
+        log(`kite-live: event stream stopped (${cleanText(error && error.message) ?? 'unknown error'})`);
+        dropClient(client);
+      }).finally(() => { client.busy = false; });
+    };
+    client.timer = setIntervalImpl(tick, sse.intervalMs);
+    res.on('close', () => dropClient(client));
+    tick();
+  }
+
+  // ---------------------------------------------------------------- routing
+
+  const allowedHosts = () => [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`];
+  const allowedOrigins = () => [`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`];
+
+  async function handle(req, res) {
+    const rawUrl = typeof req.url === 'string' ? req.url : '';
+    const queryAt = rawUrl.indexOf('?');
+    const path = queryAt === -1 ? rawUrl : rawUrl.slice(0, queryAt);
+    const query = new URLSearchParams(queryAt === -1 ? '' : rawUrl.slice(queryAt + 1));
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.toLowerCase() : '';
+    if (!allowedHosts().includes(hostHeader)) return sendJson(res, 421, { error: 'misdirected_request' });
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET' });
+    const origin = req.headers.origin;
+    if (origin !== undefined && !allowedOrigins().includes(origin)) return sendJson(res, 403, { error: 'forbidden_origin' });
+    if (path === '/') {
+      res.writeHead(302, { ...BASE_HEADERS, Location: '/ui/live.html' });
+      res.end();
+      return undefined;
+    }
+    for (const route of STATIC_ROUTES) {
+      const match = route.pattern.exec(path);
+      if (match !== null) return sendFile(res, route, match[1], match[2]);
+    }
+    if (!path.startsWith('/api/')) return sendJson(res, 404, { error: 'not_found' });
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && !SAME_SITE.includes(site)) return sendJson(res, 403, { error: 'cross_site' });
+    if (path === '/api/status') {
+      res.writeHead(200, { ...API_HEADERS, 'Content-Type': JSON_TYPE });
+      res.end(await payloadText(null));
+      return undefined;
+    }
+    if (path === '/api/universe') {
+      const nowMs = clock.now();
+      return sendJson(res, 200, {
+        v: LIVE_PAYLOAD_VERSION, asOf: formatIstInstant(nowMs), date: store.summary().date,
+        symbols: store.symbols().map(cleanText).filter((s) => s !== null), feed: feedJson(feed, nowMs, store.dayStatus()),
+      });
+    }
+    if (path === '/api/stock' || path === '/api/events') {
+      const symbol = query.get('symbol');
+      if (symbol === null || !store.symbols().includes(symbol)) return sendJson(res, 404, { error: 'not_in_universe' });
+      if (path === '/api/events') return openEvents(req, res, symbol);
+      const text = await payloadText(symbol);
+      res.writeHead(200, { ...API_HEADERS, 'Content-Type': JSON_TYPE });
+      res.end(text);
+      return undefined;
+    }
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+
+  /** Listen on 127.0.0.1 (port 0 picks a free port). */
+  function listen() {
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, LIVE_HOST, () => {
+        server.off('error', reject);
+        boundPort = server.address().port;
+        resolve({ port: boundPort });
+      });
+    });
+  }
+
+  /** End every event stream and stop listening. */
+  function close() {
+    for (const client of [...clients]) dropClient(client);
+    return new Promise((resolve) => {
+      if (!server.listening) { resolve(); return; }
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+
+  return Object.freeze({ listen, close });
+}

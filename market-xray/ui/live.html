@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0B110E">
+  <meta name="referrer" content="no-referrer">
+  <title>Market X-Ray · Stock lookup</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="live.css">
+  <script src="live-boot.js" defer></script>
+  <script type="module" src="live-main.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <h1 class="wordmark">Market X-Ray</h1>
+      <div class="feed-status" id="feed-status">Loading the stock lookup</div>
+    </div>
+    <p class="notice" id="notice"></p>
+  </header>
+
+  <main class="page live-page" id="page" aria-busy="true">
+    <div class="load-error" id="load-error" role="alert" hidden></div>
+
+    <div class="controls">
+      <div class="search live-search" role="search">
+        <label class="search-label" for="search-input">Look up a stock</label>
+        <div class="search-row">
+          <input class="search-input" id="search-input" type="search" list="symbols" autocomplete="off" spellcheck="false" maxlength="40" placeholder="Ticker" disabled>
+          <button class="show-button" id="show-button" type="button" disabled>Show</button>
+        </div>
+        <datalist id="symbols"></datalist>
+      </div>
+      <details class="coverage">
+        <summary class="coverage-summary" id="coverage-summary">Coverage</summary>
+        <div class="coverage-body" id="coverage-body"></div>
+      </details>
+    </div>
+
+    <section class="stock" id="stock"></section>
+
+    <p class="demo-link-line"><a class="demo-link" href="index.html">Open the demo screen</a></p>
+
+    <noscript><p class="load-error">Market X-Ray needs JavaScript to build this lookup.</p></noscript>
+  </main>
+</body>
+</html>

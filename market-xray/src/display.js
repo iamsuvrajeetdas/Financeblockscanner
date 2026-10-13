@@ -4,12 +4,13 @@
 import { ContractError } from './errors.js';
 import { assertRegistered } from './registry.js';
 import { parseInstant, istDate, dayDiff, formatDate, formatHM, formatTimeRelative } from './time.js';
-import { readCtx, evidenceState, assertStateResult, volumeRatio, bucketEnd, requireSelector, tickSizeOn, isKnownAsOf } from './evidence.js';
+import { readCtx, evidenceState, assertStateResult, volumeRatio, bucketEnd, requireSelector, tickSizeOn, isKnownAsOf, DISPLAY_KINDS } from './evidence.js';
 import {
-  SEP, LABELS, TAGS, TEXT, MISSING_LABELS, STATUS, STATE_TEXT, reasonText, formatQuantityText, formatRupees,
+  SEP, LABELS, TAGS, TEXT, MISSING_LABELS, STATUS, STATE_TEXT, PHASE_TEXT, reasonText, formatQuantityText, formatRupees,
   publishedText, institutionalPer, asOfText, currentAsOfText, confirmedText, estimatedFromText, windowText, ratioText,
   futuresContractText, futuresVolumeText, openInterestText, demoWith,
 } from './text.js';
+import { dailyComparisonText, staleComparisonText, HISTORY_TEXT } from './history-text.js';
 
 function notDisplayable(subject, where) {
   return new ContractError({ kind: where, field: 'subject', code: 'not_display_kind', id: subject.id,
@@ -63,6 +64,7 @@ export function evidenceLabel(subject, ctx) {
     case 'Quote': return LABELS.now;
     case 'VolumeContext': return LABELS.volume;
     case 'InstrumentContext': return LABELS.futures;
+    case 'HistoricalMatchSet': return LABELS.pastComparisons;
     case 'Unavailable': return MISSING_LABELS[subject.missingKind];
     default: throw notDisplayable(subject, 'evidenceLabel');
   }
@@ -154,6 +156,12 @@ export function evidenceParts(subject, ctx) {
         seg('time', asOfText(rel(subject.observedAt))),
       ];
       break;
+    case 'HistoricalMatchSet':
+      segments = [
+        seg('basis', dailyComparisonText(subject.reference.sessionDate)),
+        seg('count', HISTORY_TEXT.found(subject.counts.found, subject.counts.matured, subject.counts.pending)),
+      ];
+      break;
     case 'Unavailable':
       segments = unavailableSegments(subject.reasonCode);
       break;
@@ -182,6 +190,7 @@ function timeOfState(subject) {
  */
 export function stateText(stateResult, subject, ctx) {
   assertRegistered(subject, 'stateText');
+  if (!DISPLAY_KINDS.includes(subject.kind)) throw notDisplayable(subject, 'stateText');
   assertStateResult(stateResult, subject, 'stateText');
   const c = readCtx('stateText', ctx, ['asOf']);
   const selector = selectorFor(subject, c.selector, 'stateText', false, true);
@@ -189,10 +198,12 @@ export function stateText(stateResult, subject, ctx) {
   const { state, reason } = stateResult;
   switch (state) {
     case 'current':
+      if (subject.kind === 'LiquiditySnapshot' && subject.sessionPhase === 'unknown') return currentAsOfText(formatTimeRelative(timeOfState(subject), asOfMs));
       if (subject.kind === 'ChartZone') return STATUS.activeZone;
       if (subject.kind === 'InstrumentContext' || subject.kind === 'VolumeContext') return currentAsOfText(formatTimeRelative(timeOfState(subject), asOfMs));
       return '';
     case 'historical':
+      if (subject.kind === 'HistoricalMatchSet') return dailyComparisonText(subject.reference.sessionDate);
       if (subject.kind === 'VolumeProfile') {
         const startMs = parseInstant(subject.window.start);
         const endMs = parseInstant(subject.window.end);
@@ -200,8 +211,11 @@ export function stateText(stateResult, subject, ctx) {
       }
       return STATE_TEXT.historical(formatDate(subject.eventDate));
     case 'stale':
+      if (reason.code === 'market_closed') return STATE_TEXT.marketClosed(formatTimeRelative(timeOfState(subject), asOfMs));
+      if (subject.kind === 'HistoricalMatchSet') return staleComparisonText(subject.reference.sessionDate);
       return STATE_TEXT.stale(formatTimeRelative(timeOfState(subject), asOfMs));
     case 'partial': {
+      if (subject.kind === 'HistoricalMatchSet') return STATE_TEXT.partial(subject.searchWindow.sessionsWithFeatures, subject.searchWindow.sessions, 'sessions');
       if (subject.kind === 'VolumeProfile') {
         return STATE_TEXT.partial(subject.coveredQuantity.value, subject.totalQuantity.value, subject.totalQuantity.unit);
       }
@@ -228,9 +242,11 @@ export function stateText(stateResult, subject, ctx) {
 }
 
 /**
- * Status parts: { status, demo, stateText }. "Live" only for a current observed
- * order-book snapshot or quote; synthetic subjects always say "Demo data". For a
- * snapshot, ctx.selector judges coverage on the selected side only.
+ * Status parts: { status, demo, stateText }. "Live" only for a current observed quote,
+ * or a current observed order-book snapshot in continuous trading or without a phase;
+ * an auction or post-close book reads "Live · <phase>" and an unknown phase "As of <time>".
+ * Synthetic subjects always say "Demo data". For a snapshot, ctx.selector judges
+ * coverage on the selected side only.
  * @param {object} subject
  * @param {{ asOf: string, policy: object, related?: object[], selector?: object }} ctx
  */
@@ -246,12 +262,22 @@ export function statusParts(subject, ctx) {
   let status;
   if (state.demo) {
     status = state.state === 'current' ? STATUS.demo : demoWith(text);
-  } else if (state.state === 'current' && (subject.kind === 'LiquiditySnapshot' || subject.kind === 'Quote')) {
+  } else if (state.state === 'current' && subject.kind === 'Quote') {
     status = STATUS.live;
+  } else if (state.state === 'current' && subject.kind === 'LiquiditySnapshot') {
+    status = bookLiveStatus(subject, text);
   } else {
     status = text;
   }
   return Object.freeze({ status, demo: state.demo, stateText: text });
+}
+
+/** Status of a current observed book. A closed book never reaches here: it is stale (market_closed). */
+function bookLiveStatus(snapshot, text) {
+  const phase = snapshot.sessionPhase;
+  if (phase === undefined || phase === 'continuous') return STATUS.live;
+  if (phase === 'unknown') return text;
+  return STATE_TEXT.livePhase(phase);
 }
 
 export function displayStatus(subject, ctx) {

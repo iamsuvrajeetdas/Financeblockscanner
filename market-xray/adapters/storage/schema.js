@@ -1,0 +1,42 @@
+// The storage tables of migration 001, in SQL column order. Both stores and
+// the migration test read the table list from here, so code and SQL stay in step.
+
+export const SCHEMA = 'market_xray';
+export const MIGRATION_VERSION = '001';
+
+const table = (key, columns) => Object.freeze({ key: Object.freeze(key), columns: Object.freeze(columns) });
+
+export const TABLES = Object.freeze({
+  schema_migrations: table(['version'], ['version', 'applied_at']),
+  fetch_runs: table(['run_id'], ['run_id', 'job', 'status', 'started_at', 'lease_until', 'finished_at', 'source_version', 'args', 'counts', 'error_code']),
+  fetch_log: table(['run_id', 'instrument_key'], [
+    'run_id', 'instrument_key', 'mode', 'requested_from', 'requested_to', 'kite_requests', 'outcome', 'bars_new', 'bars_restated',
+    'bars_missing_in_source', 'bars_dropped_not_final', 'max_price_scale', 'close_check', 'restatement', 'error_code', 'error_message',
+    'started_at', 'finished_at']),
+  universe_snapshots: table(['snapshot_date'], ['snapshot_date', 'universe_rule', 'content_hash', 'member_count', 'document', 'built_at', 'available_at', 'provenance']),
+  bar_series: table(['instrument_key'], [
+    'instrument_key', 'symbol', 'instrument_token', 'current_version', 'fingerprint', 'first_session', 'last_session', 'fetched_through',
+    'fetched_at', 'last_reconcile_at', 'last_run_id', 'last_outcome', 'provenance']),
+  daily_bars: table(['instrument_key', 'series_version', 'session_date'], [
+    'instrument_key', 'series_version', 'session_date', 'open', 'high', 'low', 'close', 'volume', 'close_check', 'missing_in_source_since',
+    'source', 'source_version', 'first_retrieved_at', 'retrieved_at', 'revision', 'run_id', 'provenance']),
+  computed_results: table(['instrument_key', 'rule_version', 'result_kind'], [
+    'instrument_key', 'rule_version', 'result_kind', 'as_of_date', 'reference_date', 'series_fingerprint', 'calendar_fingerprint', 'cache_key',
+    'engine_version', 'result', 'computed_at', 'provenance']),
+});
+
+/** Columns of one table, in SQL order. */
+export function columnsOf(name) {
+  if (!Object.hasOwn(TABLES, name)) throw new TypeError(`Unknown storage table ${String(name).slice(0, 40)}`);
+  return TABLES[name].columns;
+}
+
+/** Columns that hold a timestamptz (PostgREST returns them as +00:00 with up to 6 fraction digits). */
+export const TIMESTAMP_COLUMNS = Object.freeze(['applied_at', 'started_at', 'lease_until', 'finished_at', 'fetched_at', 'last_reconcile_at',
+  'first_retrieved_at', 'retrieved_at', 'built_at', 'available_at', 'computed_at']);
+
+/** Columns that hold jsonb. */
+export const JSON_COLUMNS = Object.freeze(['args', 'counts', 'restatement', 'document', 'result']);
+
+/** Columns of the market_xray.price_text domain. */
+export const PRICE_COLUMNS = Object.freeze(['open', 'high', 'low', 'close']);

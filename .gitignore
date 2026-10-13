@@ -7,6 +7,8 @@
 *.pem
 *.key
 kite-session*.json
+# Store and Kite settings live in ~/.config/market-xray; never commit a copy
+*.env
 # Dependencies and local data downloads (the probe reads files you download; they stay local)
 node_modules/
 data/

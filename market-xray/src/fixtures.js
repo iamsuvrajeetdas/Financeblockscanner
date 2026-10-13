@@ -10,7 +10,7 @@ import {
 import { SOURCE_REGISTRY } from './sources.js';
 
 export const FIXTURE_AS_OF = '2026-10-09T10:45:00+05:30';
-export const FIXTURE_POLICY = Object.freeze({ ...PROPOSED_POLICY, latestSessionDate: '2026-10-08' });
+export const FIXTURE_POLICY = Object.freeze({ ...PROPOSED_POLICY, latestSessionDate: '2026-10-08', latestFinalBarDate: '2026-10-08' });
 export const FIXTURE_REGISTRY = SOURCE_REGISTRY;
 
 const S = { sourceId: 'fixture', provenance: 'synthetic' };
