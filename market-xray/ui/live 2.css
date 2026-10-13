@@ -1,0 +1,44 @@
+/* Market X-Ray slice 4 stock lookup. Loaded after styles.css and reuses its tokens and
+   detail classes. Sizes in rem only, so text zoom reflows; nothing is truncated. */
+
+/* Header lines: time, Kite stream, trading day, clock skew, outdated list */
+.feed-status { display: grid; gap: 0.125rem; justify-items: end; text-align: right; }
+.feed-status .feed-day { color: var(--muted); font-family: var(--ui); font-size: 0.8125rem; }
+.feed-status .feed-clock, .feed-status .feed-outdated, .feed-status .feed-lost { color: var(--lemon); font-family: var(--ui); }
+
+/* Search: the input and its button side by side */
+.search-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.search-row .search-input { flex: 1 1 12rem; min-width: 0; }
+.show-button {
+  min-height: 2.75rem; padding: 0 1.25rem; flex: none;
+  background: var(--raised); border: 0.0625rem solid var(--rule); border-radius: 0.25rem; cursor: pointer; font-weight: 600;
+}
+.show-button:disabled { cursor: default; color: var(--muted); }
+.coverage-line { overflow-wrap: anywhere; }
+
+/* One stock */
+.stock { max-width: 56rem; }
+.stock-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
+.stock-symbol { font: 700 1.75rem/1.05 var(--condensed); letter-spacing: 0.03em; overflow-wrap: anywhere; }
+.stock-message { color: var(--muted); }
+.live-now-block { margin-top: 0.5rem; display: grid; gap: 0.25rem; }
+.live-now .now-price { font-size: 1.25rem; }
+.check-line { color: var(--lemon); overflow-wrap: anywhere; }
+.detail-section .check-line { margin-top: 0.375rem; }
+.book-status, .item-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; }
+
+/* A Live status is reliable only while payloads keep arriving. Each render creates a
+   fresh hint, so it appears only when no newer payload has replaced it within 3 s. */
+.stale-hint { visibility: hidden; animation: mx-reveal 0s 3s forwards; }
+@keyframes mx-reveal { to { visibility: visible; } }
+.stale-hint { margin-left: 0.5rem; color: var(--lemon); font-size: 0.8125rem; overflow-wrap: anywhere; }
+/* styles.css turns animations off for reduced motion; this reveal has no motion and must still run. */
+@media (prefers-reduced-motion: reduce) {
+  .stale-hint { animation: mx-reveal 0s 3s forwards !important; }
+}
+
+.demo-link-line { margin-top: 2.5rem; padding-top: 0.75rem; border-top: 0.0625rem solid var(--rule); }
+
+@media (max-width: 56rem) {
+  .feed-status { justify-items: start; text-align: left; }
+}

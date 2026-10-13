@@ -88,6 +88,13 @@ The morning Kite login job (`npm run kite:morning`, `adapters/kite/morning.js`, 
 
 Qualification gates, ranking and the full-universe scan (slice 5); sector context. Freshness ages in `PROPOSED_POLICY`, the history rule's thresholds and the session-phase timings are proposed and unvalidated. See SPEC.md §9.
 
+## Real-data checks, 13 Oct 2026
+
+- **Live feed (market hours, 12:14 IST):** 447 of 447 Kite full-depth packets for 8 stocks parsed and mapped; 0 refused, 0 crossed, 5/5 levels; exchange time 0.3–2.5 s behind receive time (median 1.0 s), never ahead. Real books and quotes read `Live`, and `Stale` two minutes later.
+- **After hours:** `kite:instruments` saved the 13 Oct NSE (10,343) and NFO (38,788) lists by Last-Modified; `kite:universe` sealed **213 stocks** (near month 27 Oct, 213 tokens, 426 quote keys); `live --once` read books as `Market closed` and quotes as `Stale`, futures in shares, clock 0.8 s from Kite.
+- **Supabase (project zvxgvakamywpuqpwxjij, ap-south-1):** migration 001 applied by the user; `storage:check` reports RLS on 7/7 tables, 0 policies, no anon or authenticated privileges, and the publishable key blocked. `bars:fetch --store supabase` stored **1,55,786 daily bars for 213/213 stocks** (3 years, 0 errors, 6 min); `history --store supabase --universe` computed past comparisons for **213 stocks** (calendar 743 sessions through 12 Oct). The live lookup (`npm run live -- --store supabase`) shows them for any universe stock.
+- **Still unverified:** the 08:00 IST next-day close check across a full day (first real comparison on 14 Oct), the live stream through a whole session including pre-open and the closing auction, and the morning job's first scheduled run (14 Oct 07:45).
+
 ## Source access
 
 Only the Kite instrument list is verified (12 Oct 2026): a real response was fetched on the account and its documented columns were checked. Daily bars, quotes, depth and futures quotes stay unverified until their real checks pass. Nothing was purchased, downloaded beyond the instrument lists, or deployed.

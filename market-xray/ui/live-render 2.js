@@ -1,0 +1,281 @@
+// DOM rendering for the slice 4 stock lookup. Every string arrives from the view model
+// (ui/live-model.js), ui/copy.js or ui/live-copy.js and is inserted with textContent;
+// nothing here parses markup, sets a link or starts a timer. Rendering holds no
+// evidence rules: it only places what the model decided.
+import { COPY } from './copy.js';
+import { LIVE_COPY } from './live-copy.js';
+import { historyBody } from './history-render.js';
+
+function el(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null && text !== '') node.textContent = text;
+  return node;
+}
+
+/** A status chip, and for a Live status its stale hint, which CSS reveals 3 s after render. */
+function statusNodes(doc, status, staleHint) {
+  const nodes = [el(doc, 'span', 'status', status)];
+  if (staleHint) nodes.push(el(doc, 'span', 'stale-hint', staleHint));
+  return nodes;
+}
+
+function appendStatus(doc, parent, status, staleHint) {
+  if (!status) return;
+  parent.append(doc.createTextNode(' '), ...statusNodes(doc, status, staleHint));
+}
+
+// ---------------------------------------------------------------- header and coverage
+
+/**
+ * The masthead lines (time, Kite stream, trading day, clock skew, outdated list) and the notice.
+ * @param {Document} doc
+ * @param {{ when: string, feed: string, day: string, clock: string | null, outdated: string | null }} header
+ * @param {string} notice
+ */
+export function renderHeader(doc, header, notice) {
+  const lines = [['feed-when', header.when], ['feed-line', header.feed], ['feed-day', header.day], ['feed-clock', header.clock], ['feed-outdated', header.outdated]];
+  doc.getElementById('feed-status').replaceChildren(...lines.filter(([, text]) => text).map(([className, text]) => el(doc, 'p', className, text)));
+  const box = doc.getElementById('notice');
+  if (box.textContent !== notice) box.textContent = notice;
+}
+
+function renderCoverage(doc, coverage) {
+  doc.getElementById('coverage-summary').textContent = coverage.summary;
+  doc.getElementById('coverage-body').replaceChildren(
+    ...coverage.lines.map((line) => el(doc, 'p', 'coverage-line', line)),
+    el(doc, 'p', 'item-note', coverage.storage),
+    el(doc, 'p', 'item-note', coverage.units),
+  );
+}
+
+// ---------------------------------------------------------------- stock
+
+function checkNodes(doc, lines) {
+  return (lines ?? []).map((line) => el(doc, 'p', 'check-line', line));
+}
+
+function nowNode(doc, now) {
+  const box = el(doc, 'div', 'live-now-block');
+  const p = el(doc, 'p', 'detail-now live-now');
+  p.append(el(doc, 'span', 'now-label', now.label));
+  if (now.price !== null) p.append(doc.createTextNode(' '), el(doc, 'span', 'now-price', now.price));
+  if (now.time) p.append(doc.createTextNode(' '), el(doc, 'span', 'now-time', now.time));
+  // A state that repeats the status chip is shown once, in the chip.
+  if (now.state && now.state !== now.status) p.append(doc.createTextNode(' '), el(doc, 'span', 'now-state', now.state));
+  appendStatus(doc, p, now.status, now.staleHint);
+  box.append(p, ...checkNodes(doc, now.checks));
+  return box;
+}
+
+function table(doc, className, heads, rows) {
+  const wrap = el(doc, 'div', className);
+  const t = el(doc, 'table');
+  const thead = el(doc, 'thead');
+  const headRow = el(doc, 'tr');
+  for (const h of heads) {
+    const th = el(doc, 'th', h.num ? 'num' : '', h.text);
+    th.scope = 'col';
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const tbody = el(doc, 'tbody');
+  for (const r of rows) tbody.append(r);
+  t.append(thead, tbody);
+  wrap.append(t);
+  return wrap;
+}
+
+function ordersBody(doc, section) {
+  const box = el(doc, 'div', 'book');
+  const head = el(doc, 'div', 'item-head');
+  const line = el(doc, 'p', 'book-line', section.line);
+  head.append(line);
+  const status = el(doc, 'p', 'book-status');
+  status.append(...statusNodes(doc, section.status, section.staleHint));
+  head.append(status);
+  box.append(head);
+  for (const side of section.sides) {
+    const block = el(doc, 'div', 'book-side');
+    block.append(el(doc, 'p', 'book-side-title', side.title));
+    if (side.state) block.append(el(doc, 'p', 'item-note', side.state));
+    if (side.rows.length === 0) {
+      if (side.line) block.append(el(doc, 'p', 'item-line', side.line));
+    } else {
+      const rows = side.rows.map((r) => {
+        const tr = el(doc, 'tr', r.primary ? 'is-primary' : '');
+        tr.append(el(doc, 'td', '', r.price), el(doc, 'td', 'num', r.quantity));
+        if (section.orderCounts) tr.append(el(doc, 'td', 'num', r.orders));
+        tr.append(el(doc, 'td', '', r.marker));
+        return tr;
+      });
+      block.append(table(doc, 'book-table', [
+        { text: COPY.tableHeads.price }, { text: COPY.tableHeads.quantity, num: true },
+        ...(section.orderCounts ? [{ text: COPY.tableHeads.orders, num: true }] : []), { text: COPY.tableHeads.marker },
+      ], rows));
+    }
+    box.append(block);
+  }
+  return box;
+}
+
+function itemNode(doc, item) {
+  const box = el(doc, 'div', 'item');
+  const head = el(doc, 'div', 'item-head');
+  const left = el(doc, 'p', 'item-label', item.label);
+  if (item.marker) left.append(doc.createTextNode(` · ${item.marker}`));
+  head.append(left);
+  if (item.status) {
+    const status = el(doc, 'p', 'item-status');
+    status.append(...statusNodes(doc, item.status, item.staleHint));
+    head.append(status);
+  }
+  box.append(head);
+  for (const key of ['price', 'quantity', 'line', 'covered', 'allocation', 'corrections']) {
+    if (item[key]) box.append(el(doc, 'p', key === 'price' ? 'item-price' : key === 'line' ? 'item-line' : 'item-note', item[key]));
+  }
+  for (const older of item.earlier ?? []) {
+    const p = el(doc, 'p', 'item-note', older.text);
+    appendStatus(doc, p, older.status, older.staleHint);
+    box.append(p);
+  }
+  // The lookup never sets a link: a source link is shown as its text.
+  if (item.link) box.append(el(doc, 'p', 'item-note', item.link.text));
+  return box;
+}
+
+function sectionNode(doc, section) {
+  const node = el(doc, 'section', 'detail-section');
+  node.dataset.section = section.key;
+  node.append(el(doc, 'h3', 'detail-section-title', section.title));
+  if (section.missing) {
+    const missing = el(doc, 'p', 'missing', section.missing);
+    if (section.status !== section.missing) appendStatus(doc, missing, section.status, section.staleHint);
+    node.append(missing);
+  }
+  node.append(...checkNodes(doc, section.checks));
+  if (section.sides) node.append(ordersBody(doc, section));
+  for (const item of section.items ?? []) node.append(itemNode(doc, item));
+  for (const line of section.lines ?? []) node.append(el(doc, 'p', '', line));
+  if (section.history) node.append(historyBody(doc, section.history));
+  return node;
+}
+
+function stockNodes(doc, stock, historyNode) {
+  const head = el(doc, 'div', 'stock-head');
+  head.append(el(doc, 'h2', 'stock-symbol', stock.symbol));
+  return [
+    head,
+    nowNode(doc, stock.now),
+    ...stock.sections.map((section) => sectionNode(doc, section)),
+    historyNode,
+    sectionNode(doc, stock.chart),
+    sectionNode(doc, stock.qualification),
+  ];
+}
+
+function markLoaded(doc) {
+  doc.getElementById('page').setAttribute('aria-busy', 'false');
+}
+
+/** Per stock area: the Past comparisons section on screen, with its stock and the text it shows. */
+const shownHistory = new WeakMap();
+
+/**
+ * Fill the page from a buildLiveView() model. Re-rendered on every payload, so each
+ * stale hint restarts its 3 s delay. Past comparisons is the one part with a control (its
+ * summary): while the stock and the section's text stay the same, the section stays in
+ * place, so keyboard focus, the open state and a screen reader's place survive each
+ * payload. When the text changes, an open panel stays open and a focused summary is
+ * focused again; a new lookup starts closed and takes no focus.
+ * @param {Document} doc
+ * @param {object} view
+ */
+export function renderLive(doc, view) {
+  renderHeader(doc, view.header, view.notice);
+  renderCoverage(doc, view.coverage);
+  const box = doc.getElementById('stock');
+  if (view.stock === null) {
+    renderMessage(doc, view.message);
+    return;
+  }
+  const sameStock = box.dataset.symbol === view.stock.symbol;
+  const historyText = JSON.stringify(view.stock.history);
+  const shown = sameStock ? shownHistory.get(box) : undefined;
+  const kept = shown !== undefined && shown.text === historyText && shown.node.parentNode === box ? shown.node : null;
+  const historyNode = kept ?? sectionNode(doc, view.stock.history);
+  const nodes = stockNodes(doc, view.stock, historyNode);
+  if (kept !== null) {
+    // Replace everything around the kept section; moving it would drop its focus.
+    for (const child of [...box.children]) if (child !== kept) child.remove();
+    const at = nodes.indexOf(kept);
+    kept.before(...nodes.slice(0, at));
+    kept.after(...nodes.slice(at + 1));
+  } else {
+    const previous = box.querySelector('.history-more');
+    const summary = previous === null ? null : previous.querySelector('summary');
+    const keepOpen = sameStock && previous !== null && previous.open === true;
+    const refocus = sameStock && summary !== null && doc.activeElement === summary;
+    box.replaceChildren(...nodes);
+    const more = historyNode.querySelector('.history-more');
+    if (more !== null && keepOpen) more.open = true;
+    const nextSummary = more === null ? null : more.querySelector('summary');
+    if (nextSummary !== null && refocus) nextSummary.focus({ preventScroll: true });
+  }
+  box.dataset.symbol = view.stock.symbol;
+  shownHistory.set(box, { text: historyText, node: historyNode });
+  markLoaded(doc);
+}
+
+/**
+ * Fill the search list with the watched symbols, as option values.
+ * @param {Document} doc
+ * @param {string[]} symbols
+ */
+export function renderUniverse(doc, symbols) {
+  doc.getElementById('symbols').replaceChildren(...symbols.map((symbol) => {
+    const option = doc.createElement('option');
+    option.value = symbol;
+    return option;
+  }));
+}
+
+/**
+ * Replace the stock area with one line of text (pick a ticker, or not in the watched list).
+ * @param {Document} doc
+ * @param {string} text
+ */
+export function renderMessage(doc, text) {
+  const box = doc.getElementById('stock');
+  box.replaceChildren(el(doc, 'p', 'stock-message', text));
+  delete box.dataset.symbol;
+  shownHistory.delete(box);
+  markLoaded(doc);
+}
+
+/**
+ * Say the local server stopped answering. The last stock stays on screen, and its Live
+ * statuses show their stale hints.
+ * @param {Document} doc
+ */
+export function renderServerLost(doc) {
+  doc.getElementById('feed-status').replaceChildren(el(doc, 'p', 'feed-line feed-lost', LIVE_COPY.feed.serverLost));
+  markLoaded(doc);
+}
+
+/**
+ * Say the local server is not answering while the browser keeps retrying: only the Kite
+ * stream line changes. The time and day lines and the last stock stay, its Live statuses
+ * show their stale hints, and the next payload restores the line.
+ * @param {Document} doc
+ */
+export function renderServerRetrying(doc) {
+  const line = doc.getElementById('feed-status').querySelector('.feed-line');
+  if (line === null) {
+    renderServerLost(doc);
+    return;
+  }
+  line.className = 'feed-line feed-lost';
+  line.textContent = LIVE_COPY.feed.serverLost;
+  markLoaded(doc);
+}

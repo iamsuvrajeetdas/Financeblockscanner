@@ -1,0 +1,458 @@
+// View model for the slice 4 stock lookup (ui/live.html). It reads the JSON the local
+// live server sends (npm run live), rebuilds every record with its constructor, and
+// turns one stock into a deep-frozen object of display strings with the same section
+// builders as the slice 2 detail (./sections.js). Observed records only: no fixtures,
+// no setups, no ranking. No DOM and no clock: every time shown comes from the payload.
+import {
+  ContractError, reviveRecord, makeSourceRegistry, isKnownAsOf, parseInstant, parseDate, istDate, formatDate, formatTimeRelative,
+  unavailable, RECORD_FIELDS,
+} from '../src/index.js';
+import { SEP, STATUS, TEXT, MISSING_LABELS, formatCount } from '../src/text.js';
+import { isUnsafeChar } from '../src/errors.js';
+import { reviveComparisonResult } from '../src/comparison.js';
+import { comparisonView } from '../src/comparison-display.js';
+import { COPY } from './copy.js';
+import { LIVE_COPY } from './live-copy.js';
+import { buildEvidenceSections, nowBlock, pick, statusFor, titleFor, missingSection, kindForSection } from './sections.js';
+
+/** The payload version this page reads (the `v` key). */
+export const LIVE_PAYLOAD_VERSION = 1;
+/** Coverage lists at most this many excluded records, then a count of the rest. */
+export const COVERAGE_LINE_CAP = 20;
+/** A clock difference from Kite above this many milliseconds is shown. */
+export const CLOCK_SKEW_LIMIT_MS = 2000;
+/** Search text is capped at this many characters, as on the slice 2 screen. */
+export const MAX_SYMBOL_LENGTH = 40;
+/** Kite full mode reports five order-book levels a side; a deeper book is refused, never cut. */
+export const BOOK_LEVELS = 5;
+
+const PAYLOAD_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 'universe', 'stock']);
+const REQUIRED_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 'universe']);
+/** The record kinds the live server sends for a stock, one slot each. */
+const LIVE_KINDS = Object.freeze(['Quote', 'LiquiditySnapshot', 'InstrumentContext']);
+const HISTORY_KIND = 'HistoricalMatchSet';
+const FEED_STATES = Object.freeze(['idle', 'connecting', 'open', 'waiting', 'stopped', 'failed', 'session_expired']);
+const DAY_STATUSES = Object.freeze(['session', 'closed', 'unknown']);
+const CONNECTIONS = Object.freeze(['observed', 'not_connected']);
+const TEXT_CAP = 80;
+const HINT = 'Use the payload the local live server sends (npm run live).';
+/**
+ * Whether order books carry a session phase in this contract (D36). Until INTEGRATE adds the
+ * field no book can have one; from then on an observed book without one is refused.
+ */
+const PHASED_BOOKS = RECORD_FIELDS.LiquiditySnapshot.optional.includes('sessionPhase');
+
+/** Payloads returned by readLivePayload(); buildLiveView() accepts nothing else. */
+const readPayloads = new WeakSet();
+
+// ---------------------------------------------------------------- checks
+
+function fail(where, field, code, problem, got, expected, hint = HINT) {
+  return new ContractError({ kind: where, field, code, problem, got, expected, hint });
+}
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function objectAt(where, field, value) {
+  if (!isObject(value)) throw fail(where, field, 'bad_type', `${field} is not an object`, value, 'a JSON object');
+  return value;
+}
+
+function listAt(where, field, value) {
+  if (!Array.isArray(value)) throw fail(where, field, 'bad_type', `${field} is not a list`, value, 'a JSON array');
+  return value;
+}
+
+function countAt(where, field, value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw fail(where, field, 'bad_type', `${field} is not a count`, value, 'a non-negative safe integer');
+  return value;
+}
+
+function booleanAt(where, field, value, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') throw fail(where, field, 'bad_type', `${field} is not true or false`, value, 'a boolean');
+  return value;
+}
+
+/** Display text from the server: non-empty, at most 80 characters, no control, bidi or invisible characters. */
+function textAt(where, field, value) {
+  if (typeof value !== 'string' || value.length === 0) throw fail(where, field, 'bad_type', `${field} is not text`, value, 'a non-empty string');
+  if (value.length > TEXT_CAP || Array.from(value).some((ch) => isUnsafeChar(ch.codePointAt(0)))) {
+    throw fail(where, field, 'unsafe_text', `${field} is too long or has unsafe characters`, value, `at most ${TEXT_CAP} plain characters`);
+  }
+  return value;
+}
+
+function oneOfAt(where, field, value, allowed) {
+  if (!allowed.includes(value)) throw fail(where, field, 'bad_enum', `${field} is not a known value`, value, allowed.join(' | '));
+  return value;
+}
+
+/** An instant as epoch milliseconds or ISO 8601 text, or null when absent. */
+function instantAt(where, field, value) {
+  if (value === undefined || value === null) return null;
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === 'string') return parseInstant(value, { kind: where, field });
+  throw fail(where, field, 'bad_type', `${field} is not a time`, value, 'epoch milliseconds, an ISO 8601 instant with offset, or null');
+}
+
+function deepFreeze(value) {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const key of Object.keys(value)) deepFreeze(value[key]);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+// ---------------------------------------------------------------- payload parts
+
+function readRegistry(where, value) {
+  objectAt(where, 'registry', value);
+  for (const key of Object.keys(value)) {
+    if (key !== 'mode' && key !== 'connections') throw fail(where, `registry.${key}`, 'unknown_ctx_key', 'unknown registry key', key, 'mode | connections');
+  }
+  if (value.mode !== 'live') {
+    throw fail(where, 'registry.mode', 'bad_enum', 'the lookup shows observed data from a live registry only', value.mode, 'live',
+      'Fixtures belong to the slice 2 demo screen.');
+  }
+  const connections = value.connections === undefined ? {} : objectAt(where, 'registry.connections', value.connections);
+  for (const [id, connection] of Object.entries(connections)) oneOfAt(where, `registry.connections.${id}`, connection, CONNECTIONS);
+  return makeSourceRegistry({ mode: 'live', connections: { ...connections } });
+}
+
+function readFeed(where, value) {
+  objectAt(where, 'feed', value);
+  const session = value.session === undefined ? {} : objectAt(where, 'feed.session', value.session);
+  const skew = value.clockSkewMs;
+  if (skew !== undefined && skew !== null && !Number.isSafeInteger(skew)) {
+    throw fail(where, 'feed.clockSkewMs', 'bad_type', 'the clock skew is not whole milliseconds', skew, 'a safe integer or null');
+  }
+  return Object.freeze({
+    state: oneOfAt(where, 'feed.state', value.state, FEED_STATES),
+    dayStatus: oneOfAt(where, 'feed.dayStatus', value.dayStatus, DAY_STATUSES),
+    restOnly: booleanAt(where, 'feed.restOnly', value.restOnly, false),
+    sessionExpired: booleanAt(where, 'feed.session.expired', session.expired, false),
+    attempt: value.attempt === undefined || value.attempt === null ? null : countAt(where, 'feed.attempt', value.attempt),
+    lastMessageMs: instantAt(where, 'feed.lastMessageAt', value.lastMessageAt),
+    nextRetryMs: instantAt(where, 'feed.nextRetryAt', value.nextRetryAt),
+    clockSkewMs: skew === undefined ? null : skew,
+  });
+}
+
+/** One {kind, code, field} record-check result; excluded universe entries also name their symbol. */
+function readCheck(where, field, value, withSymbol) {
+  objectAt(where, field, value);
+  const out = {
+    kind: oneOfAt(where, `${field}.kind`, value.kind, LIVE_KINDS),
+    code: textAt(where, `${field}.code`, value.code),
+    field: value.field === undefined || value.field === null ? null : textAt(where, `${field}.field`, value.field),
+  };
+  if (withSymbol) out.symbol = textAt(where, `${field}.symbol`, value.symbol);
+  return Object.freeze(out);
+}
+
+/**
+ * The watched-list counts. The server lists a capped number of excluded records;
+ * excludedTotal, when sent, counts them all (else the list is taken as complete).
+ */
+function readUniverse(where, value) {
+  objectAt(where, 'universe', value);
+  const excluded = listAt(where, 'universe.excluded', value.excluded).map((entry, i) => readCheck(where, `universe.excluded[${i}]`, entry, true));
+  const excludedTotal = value.excludedTotal === undefined ? excluded.length : countAt(where, 'universe.excludedTotal', value.excludedTotal);
+  if (excludedTotal < excluded.length) {
+    throw fail(where, 'universe.excludedTotal', 'coverage_invalid', 'fewer excluded records in total than are listed', excludedTotal,
+      `at least ${excluded.length}, the number listed`, 'Send the count of every excluded record, listed or not.');
+  }
+  return Object.freeze({
+    date: parseDate(value.date, { kind: where, field: 'universe.date' }),
+    stocks: countAt(where, 'universe.stocks', value.stocks),
+    withQuote: countAt(where, 'universe.withQuote', value.withQuote),
+    excluded: Object.freeze(excluded),
+    excludedTotal,
+  });
+}
+
+/** The symbol a live record is about: the stock of a futures context, else the record's instrument. */
+const symbolOf = (record) => (record.kind === 'InstrumentContext' ? record.stock.symbol : record.instrument.symbol);
+
+function readRecords(where, value, symbol) {
+  const seen = new Set();
+  return Object.freeze(listAt(where, 'stock.records', value).map((entry, i) => {
+    const field = `stock.records[${i}]`;
+    objectAt(where, field, entry);
+    const record = reviveRecord(entry);
+    const kind = record.kind === 'Unavailable' ? record.missingKind : record.kind;
+    oneOfAt(where, record.kind === 'Unavailable' ? `${field}.missingKind` : `${field}.kind`, kind, LIVE_KINDS);
+    if (record.provenance !== 'observed') {
+      throw fail(where, `${field}.provenance`, 'bad_enum', 'the lookup shows observed records only', record.provenance, 'observed',
+        'Synthetic records belong to the slice 2 demo screen.');
+    }
+    if (seen.has(kind)) throw fail(where, field, 'bad_enum', 'two entries for one kind', kind, 'one entry per kind', 'Send one record or Unavailable value per kind.');
+    seen.add(kind);
+    if (record.kind !== 'Unavailable' && symbolOf(record) !== symbol) {
+      throw fail(where, field, 'instrument_mismatch', 'the record belongs to another stock', symbolOf(record), symbol, 'Send only the requested stock.');
+    }
+    if (record.kind === 'LiquiditySnapshot') readBook(where, field, record);
+    return record;
+  }));
+}
+
+/** An observed book shows at most five levels a side and, once phases exist, says its session phase. */
+function readBook(where, field, book) {
+  for (const side of ['bids', 'asks']) {
+    if (book[side].length > BOOK_LEVELS) {
+      throw fail(where, `${field}.${side}`, 'bad_enum', 'more than five levels a side', book[side].length, `at most ${BOOK_LEVELS} levels (Kite full mode)`,
+        'Send the book as Kite reports it.');
+    }
+  }
+  if (PHASED_BOOKS && book.sessionPhase === undefined) {
+    throw fail(where, `${field}.sessionPhase`, 'missing_field', 'an observed book has no session phase', undefined, 'a session phase from src/session.js',
+      'The live server refuses a book without a phase (no_session_phase); restart npm run live.');
+  }
+}
+
+function readHistory(where, value, symbol) {
+  if (value === undefined || value === null) return null;
+  objectAt(where, 'stock.history', value);
+  const history = value.kind === 'ComparisonResult' ? reviveComparisonResult(value) : reviveRecord(value);
+  if (history.kind === 'Unavailable') {
+    oneOfAt(where, 'stock.history.missingKind', history.missingKind, [HISTORY_KIND]);
+  } else if (history.kind !== 'ComparisonResult') {
+    throw fail(where, 'stock.history.kind', 'bad_enum', 'history is not a comparison result', history.kind, 'ComparisonResult | Unavailable(HistoricalMatchSet)');
+  }
+  if (history.provenance !== 'observed') {
+    throw fail(where, 'stock.history.provenance', 'bad_enum', 'the lookup shows observed history only', history.provenance, 'observed',
+      'Demo history belongs to the slice 2 demo screen.');
+  }
+  if (history.kind === 'ComparisonResult' && history.instrument.symbol !== symbol) {
+    throw fail(where, 'stock.history', 'instrument_mismatch', 'the history belongs to another stock', history.instrument.symbol, symbol, "Send the stock's own history.");
+  }
+  return history;
+}
+
+function readStock(where, value) {
+  if (value === undefined || value === null) return null;
+  objectAt(where, 'stock', value);
+  const symbol = textAt(where, 'stock.symbol', value.symbol);
+  const checks = value.checks === undefined ? [] : listAt(where, 'stock.checks', value.checks).map((entry, i) => readCheck(where, `stock.checks[${i}]`, entry, false));
+  return Object.freeze({
+    symbol,
+    records: readRecords(where, value.records, symbol),
+    checks: Object.freeze(checks),
+    history: readHistory(where, value.history, symbol),
+  });
+}
+
+/**
+ * Read one payload of the local live server: { v: 1, asOf, registry, policy, feed,
+ * universe, stock }. Every record is rebuilt by its constructor; only observed records of
+ * the requested stock are accepted, with books of at most five levels a side that carry a
+ * session phase once the contract has phases. Throws ContractError (unknown_ctx_key,
+ * ctx_required, missing_field, coverage_invalid, bad_type, bad_enum, instrument_mismatch,
+ * unsafe_text, or a constructor's own code).
+ * @param {object | string} json the parsed payload (or its JSON text)
+ * @returns {{ asOf: string, asOfMs: number, registry: object, policy: object, feed: object, universe: object, stock: object | null }}
+ */
+export function readLivePayload(json) {
+  const where = 'readLivePayload';
+  let data = json;
+  if (typeof json === 'string') {
+    try { data = JSON.parse(json); } catch {
+      throw fail(where, 'input', 'bad_type', 'the payload is not valid JSON', json, 'JSON text of one payload');
+    }
+  }
+  objectAt(where, 'input', data);
+  for (const key of Object.keys(data)) {
+    if (!PAYLOAD_KEYS.includes(key)) throw fail(where, key, 'unknown_ctx_key', 'unknown payload key', key, PAYLOAD_KEYS.join(' | '));
+  }
+  for (const key of REQUIRED_KEYS) {
+    if (data[key] === undefined) throw fail(where, key, 'ctx_required', 'a required payload key is missing', undefined, key);
+  }
+  if (data.v !== LIVE_PAYLOAD_VERSION) {
+    throw fail(where, 'v', 'bad_enum', 'unknown payload version', data.v, String(LIVE_PAYLOAD_VERSION), 'Reload the page after restarting npm run live.');
+  }
+  if (typeof data.asOf !== 'string') throw fail(where, 'asOf', 'bad_type', 'asOf is not text', data.asOf, 'an ISO 8601 instant with offset');
+  const asOfMs = parseInstant(data.asOf, { kind: where, field: 'asOf' });
+  const registry = readRegistry(where, data.registry);
+  const policy = Object.freeze({ ...objectAt(where, 'policy', data.policy) });
+  const payload = Object.freeze({
+    asOf: data.asOf, asOfMs, registry, policy,
+    feed: readFeed(where, data.feed),
+    universe: readUniverse(where, data.universe),
+    stock: readStock(where, data.stock),
+  });
+  readPayloads.add(payload);
+  return payload;
+}
+
+// ---------------------------------------------------------------- view
+
+/**
+ * Search text as typed: upper-cased, without control, bidi or invisible format
+ * characters, trimmed, and at most MAX_SYMBOL_LENGTH characters.
+ */
+export function normalizeSymbol(text) {
+  if (typeof text !== 'string') return '';
+  const safe = Array.from(text.toUpperCase()).filter((ch) => !isUnsafeChar(ch.codePointAt(0))).join('').trim();
+  return Array.from(safe).slice(0, MAX_SYMBOL_LENGTH).join('');
+}
+
+const timeText = (ms, asOfMs) => formatTimeRelative(ms, asOfMs);
+
+function feedLine(feed, asOfMs) {
+  const F = LIVE_COPY.feed;
+  if (feed.state === 'session_expired' || feed.sessionExpired) return F.sessionExpired;
+  if (feed.restOnly) return F.restOnly;
+  switch (feed.state) {
+    case 'idle': return F.idle;
+    // Connected, but nothing has arrived yet: still connecting as far as the page can tell.
+    case 'open': return feed.lastMessageMs === null ? F.connecting : F.open(timeText(feed.lastMessageMs, asOfMs));
+    case 'waiting': return feed.nextRetryMs === null || feed.attempt === null ? F.connecting : F.waiting(formatCount(feed.attempt), timeText(feed.nextRetryMs, asOfMs));
+    case 'stopped': return F.stopped;
+    case 'failed': return F.failed;
+    default: return F.connecting;
+  }
+}
+
+function headerOf(feed, universeDate, asOfMs) {
+  const skew = feed.clockSkewMs;
+  return {
+    when: `${formatDate(istDate(asOfMs))}${SEP}${formatTimeRelative(asOfMs, asOfMs)} ${COPY.timeZone}`,
+    feed: feedLine(feed, asOfMs),
+    day: LIVE_COPY.day[feed.dayStatus],
+    clock: skew !== null && Math.abs(skew) > CLOCK_SKEW_LIMIT_MS ? LIVE_COPY.clockSkew(formatCount(Math.round(Math.abs(skew) / 1000))) : null,
+    outdated: universeDate === istDate(asOfMs) ? null : LIVE_COPY.feed.universeOutdated,
+  };
+}
+
+const checkLine = (check, what) => LIVE_COPY.checkLine(what, check.code, check.field);
+
+function coverageOf(universe) {
+  const shown = universe.excluded.slice(0, COVERAGE_LINE_CAP).map((e) => checkLine(e, `${e.symbol}${SEP}${MISSING_LABELS[e.kind]}`));
+  // Every excluded record the server counted, including those it did not list.
+  const hidden = universe.excludedTotal - shown.length;
+  return {
+    summary: LIVE_COPY.coverageSummary(formatCount(universe.stocks), formatCount(universe.withQuote), formatCount(universe.excludedTotal)),
+    lines: hidden > 0 ? [...shown, LIVE_COPY.moreExcluded(formatCount(hidden))] : shown,
+    storage: LIVE_COPY.storageNote,
+    units: LIVE_COPY.futuresUnitsNote,
+  };
+}
+
+/** The Past comparisons section: a comparison view, its unavailable reason, or the missing line. */
+function historySection(history, ctx, env) {
+  if (history === null) return missingSection('history', ctx, env, []);
+  if (history.kind === 'Unavailable') return missingSection('history', ctx, env, [history]);
+  // A comparison reads current or stale only against the latest final daily bar. The server
+  // leaves that date out when it cannot read it from the store; then only this section fails
+  // its check, and the stock's prices and books still show.
+  if (history.status === 'ok' && env.policy.latestFinalBarDate === undefined) {
+    const refused = missingSection('history', ctx, env, [unavailable(HISTORY_KIND, 'failed_validation', { provenance: 'observed' })]);
+    return { ...refused, checks: [LIVE_COPY.checkLine(titleFor('history'), 'ctx_required', 'policy.latestFinalBarDate')] };
+  }
+  const view = comparisonView(history, { asOf: env.asOf, policy: env.policy });
+  if (!view.available) return { key: 'history', title: titleFor('history'), missing: view.missing, status: view.status };
+  return { key: 'history', title: titleFor('history'), status: view.status, history: view };
+}
+
+/**
+ * A book not yet available at asOf shows no content, only its status (SPEC.md DISP). A
+ * setup never holds one, so the shared builder lists its levels; the lookup does not.
+ */
+function withoutUnknownBook(section, ctx, env) {
+  if (section.sides === undefined) return section;
+  const book = pick(ctx, 'LiquiditySnapshot');
+  if (isKnownAsOf(book, env.asOf)) return section;
+  return { key: section.key, title: section.title, missing: section.status, status: null };
+}
+
+function stockView(stock, env) {
+  const ctx = { evidence: stock.records, related: [], provenance: 'observed', primary: null };
+  const checks = stock.checks.map((c) => ({ kind: c.kind, line: checkLine(c, MISSING_LABELS[c.kind]) }));
+  const linesFor = (kind) => checks.filter((c) => c.kind === kind).map((c) => c.line);
+  const withChecks = (block, kind) => (linesFor(kind).length > 0 ? { ...block, checks: linesFor(kind) } : block);
+  const quote = pick(ctx, 'Quote');
+  const now = nowBlock(ctx, env);
+  const history = historySection(stock.history, ctx, env);
+  return {
+    symbol: stock.symbol,
+    now: withChecks({ ...now, status: quote !== undefined && quote.kind === 'Quote' ? statusFor(env, ctx, quote) : now.state }, 'Quote'),
+    // A failed record's check line sits under its section's "failed the record check".
+    sections: buildEvidenceSections(ctx, env).map((section) => withChecks(withoutUnknownBook(section, ctx, env), kindForSection[section.key])),
+    history,
+    chart: { key: 'chart', title: titleFor('chart'), missing: `${TEXT.unavailable}${SEP}${COPY.chartReason}` },
+    qualification: { key: 'qualification', title: titleFor('qualification'), lines: [COPY.realWords.qualification] },
+    checks: [...checks.map((c) => c.line), ...(history.checks ?? [])],
+  };
+}
+
+const isLiveStatus = (status) => status === STATUS.live || status.startsWith(`${STATUS.live}${SEP}`);
+
+/**
+ * Pair every Live status with the stale hint, so a feed that stops never keeps reading
+ * Live: the page reveals the hint 3 s after it renders, unless a newer payload replaces it.
+ */
+function pairStaleHints(value, hint) {
+  if (Array.isArray(value)) {
+    for (const item of value) pairStaleHints(item, hint);
+    return;
+  }
+  // Frozen parts (a comparison view) were built elsewhere and never read Live.
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
+  if (typeof value.status === 'string' && isLiveStatus(value.status)) value.staleHint = hint;
+  for (const key of Object.keys(value)) pairStaleHints(value[key], hint);
+}
+
+/**
+ * The lookup view of one payload: header lines, the notice, coverage and the stock
+ * (Now, the six evidence sections, Past comparisons, the chart and qualification lines,
+ * and the record-check lines). Deep-frozen plain strings; reads no clock.
+ * @param {object} payload the value readLivePayload() returned
+ */
+export function buildLiveView(payload) {
+  if (!readPayloads.has(payload)) {
+    throw fail('buildLiveView', 'payload', 'unvalidated_record', 'the payload was not read by readLivePayload()', payload, 'readLivePayload(json)',
+      'Pass the server JSON through readLivePayload() first.');
+  }
+  const env = { asOf: payload.asOf, asOfMs: payload.asOfMs, policy: payload.policy, registry: payload.registry };
+  const view = {
+    header: headerOf(payload.feed, payload.universe.date, payload.asOfMs),
+    notice: LIVE_COPY.notice,
+    coverage: coverageOf(payload.universe),
+    message: payload.stock === null ? LIVE_COPY.pick : null,
+    stock: payload.stock === null ? null : stockView(payload.stock, env),
+  };
+  pairStaleHints(view, LIVE_COPY.staleHint(formatTimeRelative(payload.asOfMs, payload.asOfMs)));
+  return deepFreeze(view);
+}
+
+/**
+ * The watched list from /api/universe ({ v: 1, asOf, date, symbols, feed }): sorted
+ * unique symbols for the search list, plus the header and notice to show before a
+ * stock is picked.
+ * @param {object | string} json
+ */
+export function buildUniverseView(json) {
+  const where = 'buildUniverseView';
+  let data = json;
+  if (typeof json === 'string') {
+    try { data = JSON.parse(json); } catch {
+      throw fail(where, 'input', 'bad_type', 'the watched list is not valid JSON', json, 'JSON text of /api/universe');
+    }
+  }
+  objectAt(where, 'input', data);
+  if (data.v !== LIVE_PAYLOAD_VERSION) throw fail(where, 'v', 'bad_enum', 'unknown payload version', data.v, String(LIVE_PAYLOAD_VERSION), 'Reload the page after restarting npm run live.');
+  if (typeof data.asOf !== 'string') throw fail(where, 'asOf', 'bad_type', 'asOf is not text', data.asOf, 'an ISO 8601 instant with offset');
+  const asOfMs = parseInstant(data.asOf, { kind: where, field: 'asOf' });
+  const date = parseDate(data.date, { kind: where, field: 'date' });
+  const symbols = listAt(where, 'symbols', data.symbols).map((symbol, i) => {
+    const text = textAt(where, `symbols[${i}]`, symbol);
+    if (normalizeSymbol(text) !== text) throw fail(where, `symbols[${i}]`, 'bad_enum', 'a symbol is not an upper-case ticker', text, normalizeSymbol(text));
+    return text;
+  });
+  return deepFreeze({
+    symbols: [...new Set(symbols)].sort(),
+    header: headerOf(readFeed(where, data.feed), date, asOfMs),
+    notice: LIVE_COPY.notice,
+  });
+}

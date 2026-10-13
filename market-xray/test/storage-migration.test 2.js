@@ -1,0 +1,128 @@
+import './_support/no-network.js';
+// Static checks on the storage migrations, and the SPEC.md §14 adapter-code
+// table against ADAPTER_ERROR_CODES. Reads files only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { TABLES, MIGRATION_VERSION, SCHEMA, columnsOf } from '../adapters/storage/schema.js';
+import { ADAPTER_ERROR_CODES } from '../adapters/errors.js';
+import { parsePrice, formatPrice } from '../src/price.js';
+import { readDoc, tableUnder } from './_support/markdown.js';
+
+const read = (name) => readFileSync(new URL(`../storage/migrations/${name}`, import.meta.url), 'utf8');
+const INIT = read('001_init.sql');
+const DROP = read('900_drop.sql');
+/** SQL with whole-line comments removed; statements of these files never hold '--' inline. */
+const code = (sql) => sql.split('\n').filter((line) => !/^\s*--/.test(line)).join('\n');
+const statements = (sql) => code(sql).split(';').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+
+/** Column names of `create table market_xray.<name> (...)`, in order. */
+function parseTables(sql) {
+  const out = {};
+  const body = code(sql);
+  for (const m of body.matchAll(/create table market_xray\.([a-z_]+) \(/g)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const start = i;
+    while (depth > 0) {
+      if (body[i] === '(') depth += 1;
+      if (body[i] === ')') depth -= 1;
+      i += 1;
+    }
+    const inner = body.slice(start, i - 1);
+    const items = [];
+    let level = 0;
+    let quoted = false;
+    let item = '';
+    for (const ch of inner) {
+      if (ch === "'") quoted = !quoted;
+      if (!quoted && ch === '(') level += 1;
+      if (!quoted && ch === ')') level -= 1;
+      if (!quoted && level === 0 && ch === ',') { items.push(item.trim()); item = ''; continue; }
+      item += ch;
+    }
+    items.push(item.trim());
+    out[m[1]] = items.filter((x) => !/^(primary key|check|unique|constraint|foreign key)\b/.test(x)).map((x) => x.split(/\s+/)[0]);
+  }
+  return out;
+}
+
+test('STORE-14 001_init.sql: schema, domain, RLS on every table, no policy, grants to service_role only, revokes, columns equal schema.js, provenance, functions; 900_drop.sql drops only market_xray', () => {
+  const sql = code(INIT);
+  assert.match(sql, /^begin;$/m);
+  assert.match(sql, /^create schema if not exists market_xray;$/m);
+  assert.match(sql, /comment on schema market_xray is 'Market X-Ray private storage \(SPEC\.md §14\)\. Kite API content for the account holder''s private use only\.';/);
+  assert.match(sql, /^create domain market_xray\.price_text as text check \(value ~ '\^\(0\|\[1-9\]\[0-9\]\{0,11\}\)\(\[\.\]\[0-9\]\{1,8\}\)\?\$' and value !~ '\^0\(\[\.\]0\+\)\?\$'\);$/m);
+  const created = [...sql.matchAll(/create table market_xray\.([a-z_]+) \(/g)].map((m) => m[1]);
+  assert.deepEqual(created, Object.keys(TABLES));
+  const rls = [...sql.matchAll(/^alter table market_xray\.([a-z_]+) enable row level security;$/gm)].map((m) => m[1]);
+  assert.deepEqual(rls, created, 'every table has row-level security');
+  assert.doesNotMatch(INIT, /create policy/i);
+  const grants = statements(INIT).filter((s) => /^grant /i.test(s));
+  assert.deepEqual(grants, [
+    'grant usage on schema market_xray to service_role',
+    'grant select, insert, update, delete on all tables in schema market_xray to service_role',
+    'grant execute on function market_xray.storage_sizes(), market_xray.security_report() to service_role',
+  ]);
+  for (const g of grants) assert.doesNotMatch(g, /\bto\b.*\b(anon|authenticated|public)\b/);
+  const revokes = statements(INIT).filter((s) => /^(revoke|alter default privileges)/.test(s));
+  assert.deepEqual(revokes, [
+    'revoke all on schema market_xray from public, anon, authenticated',
+    'revoke all on all tables in schema market_xray from public, anon, authenticated',
+    'revoke all on function market_xray.storage_sizes(), market_xray.security_report() from public, anon, authenticated',
+    'alter default privileges for role postgres in schema market_xray revoke all on tables from public, anon, authenticated',
+    'alter default privileges for role postgres in schema market_xray revoke all on functions from public, anon, authenticated',
+  ]);
+  assert.match(sql, /insert into market_xray\.schema_migrations \(version\) values \('001'\);\s*commit;\s*notify pgrst, 'reload schema';\s*$/);
+  assert.ok(INIT.trimEnd().endsWith("notify pgrst, 'reload schema';"));
+  assert.match(sql, /create unique index fetch_runs_one_running on market_xray\.fetch_runs \(job\) where status = 'running';/);
+  assert.match(sql, /references market_xray\.fetch_runs \(run_id\) on delete cascade/);
+  assert.match(sql, /check \(first_retrieved_at >= \(\(session_date \+ 1\) \+ time '02:30'\) at time zone 'UTC'\)/);
+  assert.match(INIT, /^-- 02:30 UTC is 08:00 IST: a bar is kept only once final, on the next calendar day\.$/m);
+
+  const parsed = parseTables(INIT);
+  for (const table of Object.keys(TABLES)) assert.deepEqual(parsed[table], [...columnsOf(table)], `${table} columns equal schema.js in order`);
+  for (const table of ['universe_snapshots', 'bar_series', 'daily_bars', 'computed_results']) assert.ok(parsed[table].includes('provenance'), `${table} has provenance`);
+  for (const fn of ['storage_sizes', 'security_report']) {
+    const def = new RegExp(`create function market_xray\\.${fn}\\(\\)\\s+returns table \\([^)]*\\)\\s+language sql stable security invoker set search_path = ''`);
+    assert.match(sql, def, `${fn} is a stable, security-invoker SQL function with an empty search_path`);
+  }
+  assert.match(sql, /returns table \(object_name text, object_kind text, rls_enabled boolean, policy_count integer, anon_select boolean, anon_insert boolean, anon_update boolean, anon_delete boolean, auth_select boolean, auth_insert boolean, auth_update boolean, auth_delete boolean\)/);
+  assert.match(sql, /has_schema_privilege\('anon', 'market_xray', 'USAGE'\)/);
+  assert.match(sql, /c\.relkind in \('r', 'v', 'm', 'p'\)/);
+  for (const words of ['SQL Editor > New query', 'Exposed schemas', 'only service_role', 'reaches every schema of the project', 'Kite', 'npm run storage:purge -- --yes', '900_drop.sql']) {
+    assert.ok(INIT.slice(0, INIT.indexOf('begin;')).includes(words), `the header says: ${words}`);
+  }
+
+  assert.deepEqual(statements(DROP), ['drop schema if exists market_xray cascade', "notify pgrst, 'reload schema'"]);
+  assert.match(DROP, /Exposed schemas/);
+  assert.match(DROP, /supabase\/supabase#45904/);
+  assert.match(DROP, /irreversible/);
+  assert.deepEqual([SCHEMA, MIGRATION_VERSION], ['market_xray', '001']);
+
+  const domain = /^(0|[1-9][0-9]{0,11})([.][0-9]{1,8})?$/;
+  const zero = /^0([.]0+)?$/;
+  for (const text of ['686.40', '0.05', '295.3333', '1', '100', '999999999999.999', '0', '0.00', '01.5', '1.', '.5', '1.123456789', '1e3', '-1', '1000000000000']) {
+    let canonical = false;
+    try { canonical = formatPrice(parsePrice(text)) === text && text.split('.')[0].length <= 12; } catch { canonical = false; }
+    assert.equal(domain.test(text) && !zero.test(text), canonical, `price_text and the price rule agree on ${text}`);
+  }
+});
+
+const SPEC = readDoc('SPEC.md');
+const SPEC_HAS_14 = SPEC.includes('## 14. Storage and daily bars');
+
+test('STORE-15 the SPEC.md §14 adapter error code table equals ADAPTER_ERROR_CODES', { skip: !SPEC_HAS_14 && 'SPEC.md §14 lands with INTEGRATE (SE-15)' }, () => {
+  const { header, rows } = tableUnder(SPEC, 'Adapter error codes', 'SPEC.md');
+  assert.deepEqual(header, ['Code', 'Meaning']);
+  const documented = rows.map((row) => {
+    const m = /^<a id="adp-([a-z_]+)"><\/a>`([a-z_]+)`$/.exec(row.Code);
+    assert.ok(m, `row ${row.Code} has an adp- anchor and a code`);
+    assert.equal(m[1], m[2], `anchor and code agree for ${m[2]}`);
+    return [m[2], row.Meaning];
+  });
+  assert.deepEqual(documented, Object.entries(ADAPTER_ERROR_CODES));
+  for (const code of Object.keys(ADAPTER_ERROR_CODES)) {
+    assert.equal([...SPEC.matchAll(new RegExp(`id="adp-${code}"`, 'g'))].length, 1, `exactly one adp-${code} anchor`);
+  }
+});
