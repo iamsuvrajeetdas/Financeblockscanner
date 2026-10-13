@@ -9,30 +9,20 @@ Continue the Market X-Ray build in /Users/suvrajeet/Documents/New project/Market
 (GitHub: iamsuvrajeetdas/Financeblockscanner, branch main).
 
 Read in order:
-1. HANDOFF.md
-2. market-xray/STATUS.md (what exists, what is verified only by tests, and the user's next steps)
-3. market-xray/SPEC.md (sections 1, 4, 5, 11 and 13-16)
-4. market-xray/DATA_CONTRACT.md, market-xray/MASTER.md and market-xray/STORAGE.md
-5. orderflow-ui/DESIGN.md before any UI work
-Consult CLAUDE_BUILD_HANDOFF.md, market-xray/PLAN_SLICE1.md to PLAN_SLICE4.md, PROBE_1B.md and
-market-xray/probe/evidence/ only for a specific question.
+1. NEXT_SESSION.md (state on 13 Oct, real-data results, next steps)
+2. market-xray/plans/call-ledger/TASK.md (the task for this session) and market-xray/CALL_LEDGER_SPEC.md (its unreviewed draft)
+3. market-xray/STATUS.md and market-xray/SPEC.md (rules §1, §12 onwards)
+4. orderflow-ui/DESIGN.md before any UI work
 
-Preserve the confirmed scope:
-- Stocks first; futures volume and open interest as context; options later.
-- Monitor the chosen universe; show up to five qualifying buying and five selling setups.
-- Make exact price levels and volume clear.
-- Keep executed volume, visible orders, chart estimates and reported institutional activity separate.
-- Show the last 5/10 comparable same-stock episodes and outcomes after 1, 3 and 5 trading days.
-- Keep sectors as context, without automatic ranking effects.
+Then run /autoplan on the call-ledger task, starting from CALL_LEDGER_SPEC.md (review it, do not restart).
 
-Rules: do not purchase services, deploy or place trades. Never put API keys, secrets or tokens in the
-repository or in chat. Never force-push. Keep missing data visibly unavailable. No LLM calls in scanning
-or ranking. Do not restart broad discovery.
+Preserve: stocks first; futures as context; exact price levels and volume; executed volume, visible orders,
+chart estimates and reported activity kept separate; last 5/10 same-stock episodes after 1, 3 and 5 trading days;
+sectors as context only. Rules: do not purchase, deploy or place trades; never put keys, secrets or tokens in the
+repository or chat; never force-push; missing data stays visibly unavailable; no LLM calls in scanning or ranking.
 
-First run `cd market-xray && npm test` (expect 498 passing tests and 0 skipped in each of three time
-zones). Then summarise the state in a few lines and continue with the first unblocked item in HANDOFF.md
-"Next steps".
-```
+First run `cd market-xray && npm test` (expect 498 passing tests, 0 skipped, in each of three time zones).
+
 
 ## Where things stand
 
