@@ -490,7 +490,8 @@ export async function main({
           const last = live[live.length - 1];
           // An unchecked close takes the first verdict. A matching close is final; a differing one can still
           // turn into matches once Kite's previous close is the candle's own session (it may not have rolled
-          // over when the bar was first checked). A restated bar is reset to unchecked and checked again.
+          // over when the bar was first checked). A restated bar keeps differs and is otherwise reset to unchecked;
+          // only the latest bar is checked again.
           if ((last.closeCheck === 'unchecked' && verdict.closeCheck !== 'unchecked') || (last.closeCheck === 'differs' && verdict.closeCheck === 'matches')) {
             const { updated } = await store.markBars({ instrumentKey: key, version: state.currentVersion, updates: [{ sessionDate: verdict.sessionDate, closeCheck: verdict.closeCheck }] });
             counts.barsMarked += updated;
@@ -644,7 +645,13 @@ async function fetchMember(ctx) {
       bars.push(newBar(row, fetched.retrievedAt, runId, provenance));
       fresh += 1;
     } else if (!sameBar(old, row)) {
-      bars.push({ ...newBar(row, fetched.retrievedAt, runId, provenance), revision: old.revision + 1, firstRetrievedAt: old.firstRetrievedAt });
+      // A restated bar is checked again only while it is the latest; an older one never is. A differs mark
+      // therefore survives the restatement (a split adjustment does not add a missed closing auction), so a
+      // known-bad candle stays a gap in history (D04); any other mark is reset to unchecked.
+      bars.push({
+        ...newBar(row, fetched.retrievedAt, runId, provenance), revision: old.revision + 1, firstRetrievedAt: old.firstRetrievedAt,
+        closeCheck: old.closeCheck === 'differs' ? 'differs' : 'unchecked',
+      });
       restated += 1;
     } else {
       bars.push({ ...old, missingInSourceSince: null, retrievedAt: fetched.retrievedAt, runId });

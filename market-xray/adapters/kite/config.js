@@ -11,14 +11,18 @@ export const CALLBACK_PATH = '/kite/callback';
 export const DEFAULT_PORT = 8765;
 
 /**
- * The private settings folder; MARKET_XRAY_CONFIG_DIR overrides it. Under node --test
- * (NODE_TEST_CONTEXT) the override is required, so a test can never read the real folder.
+ * The private settings folder; MARKET_XRAY_CONFIG_DIR overrides it. A blank value counts as
+ * unset, as in adapters/secrets/env-file.js, so the session token never lands in the working
+ * folder. Under node --test (NODE_TEST_CONTEXT) the override is required, so a test can never
+ * read the real folder.
  */
 export function configDir(env = process.env) {
-  if (process.env.NODE_TEST_CONTEXT && env.MARKET_XRAY_CONFIG_DIR === undefined) {
+  const override = env.MARKET_XRAY_CONFIG_DIR;
+  if (typeof override === 'string' && override.trim() !== '') return override;
+  if (process.env.NODE_TEST_CONTEXT) {
     throw new Error('test_guard: tests must set MARKET_XRAY_CONFIG_DIR so the real settings folder is never read');
   }
-  return env.MARKET_XRAY_CONFIG_DIR ?? join(homedir(), '.config', 'market-xray');
+  return join(homedir(), '.config', 'market-xray');
 }
 
 export const configFile = (env = process.env) => join(configDir(env), 'kite.env');

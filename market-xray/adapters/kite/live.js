@@ -173,13 +173,16 @@ function printOnce(print, { live, symbols, asOfMs, skewMs, rounds, keyCount }) {
 /**
  * Run the live lookup.
  * @param {{ argv?: string[], env?: Record<string, string | undefined>, print?: (line: string) => void, nowMs?: (() => number) | number,
- *   fetchImpl?: typeof fetch, WebSocketImpl?: any, dataDir?: string, universeDir?: string, root?: string, listen?: boolean }} [options]
- *   listen false prepares everything (seed included) without opening a socket, timers or the server.
+ *   fetchImpl?: typeof fetch, WebSocketImpl?: any, dataDir?: string, universeDir?: string, root?: string, listen?: boolean,
+ *   listenPort?: number | null, setIntervalImpl?: Function, clearIntervalImpl?: Function }} [options]
+ *   listen false prepares everything (seed included) without opening a socket, timers or the server. listenPort
+ *   (tests: 0 for an ephemeral port) replaces --port; the interval functions replace the global timers.
  * @returns {Promise<{ ok: false, reason: string, unknown?: string[] } | { ok: true, port: number | null, once?: boolean, stop?: () => Promise<void> }>}
  */
 export async function main({
   argv = process.argv.slice(2), env = process.env, print = console.log, nowMs = () => Date.now(), fetchImpl = globalThis.fetch,
   WebSocketImpl = globalThis.WebSocket, dataDir = DATA_DIR, universeDir = UNIVERSE_DIR, root = ROOT, listen = true,
+  listenPort = null, setIntervalImpl = (fn, ms) => setInterval(fn, ms), clearIntervalImpl = (id) => clearInterval(id),
 } = {}) {
   const args = parseArgs(argv);
   const now = typeof nowMs === 'function' ? nowMs : () => nowMs;
@@ -269,12 +272,17 @@ export async function main({
 
   const sessionExpiresAtMs = parseInstant(loaded.session.expiresAt);
   let stream = null;
+  // Set when a REST round finds the session ended (Kite can end it before 06:00); polling then stops.
+  let sessionGone = false;
   const idle = { state: 'idle', since: startMs, attempt: 0, nextRetryAt: null, lastMessageAt: null, lastError: null };
   const feed = {
-    status: () => ({ ...(stream === null ? idle : stream.status()), restOnly: !args.stream, sessionExpiresAtMs, clockSkewMs: skewMs }),
+    status: () => ({
+      ...(stream === null ? idle : stream.status()), ...(sessionGone ? { state: 'session_expired' } : {}),
+      restOnly: !args.stream, sessionExpiresAtMs, clockSkewMs: skewMs,
+    }),
   };
   const server = createLiveServer({
-    root, store: live, feed, clock, registry, policyFor: () => ({ ...PROPOSED_POLICY }), historyProvider, port: args.port,
+    root, store: live, feed, clock, registry, policyFor: () => ({ ...PROPOSED_POLICY }), historyProvider, port: listenPort ?? args.port,
     secrets: [config.apiKey, accessToken], log: print,
   });
   if (!listen) return { ok: true, port: null, stop: async () => {} };
@@ -293,7 +301,6 @@ export async function main({
       },
     });
   }
-  let sessionGone = false;
   const busy = { stocks: false, futures: false };
   const poll = (which, keys) => {
     if (busy[which] || sessionGone) return;
@@ -312,16 +319,16 @@ export async function main({
   };
   const streamDown = () => stream === null || (downSince !== null && clock.now() - downSince >= BUILD.restFallbackAfterMs);
   const timers = [
-    setInterval(() => live.buildCycle(), BUILD.cycleMs),
-    setInterval(() => poll('futures', live.quoteKeys({ stocks: false, futures: true })), BUILD.futuresPollMs),
-    setInterval(() => { if (streamDown()) poll('stocks', live.quoteKeys()); }, BUILD.restFallbackMs),
-    setInterval(() => {
+    setIntervalImpl(() => live.buildCycle(), BUILD.cycleMs),
+    setIntervalImpl(() => poll('futures', live.quoteKeys({ stocks: false, futures: true })), BUILD.futuresPollMs),
+    setIntervalImpl(() => { if (streamDown()) poll('stocks', live.quoteKeys()); }, BUILD.restFallbackMs),
+    setIntervalImpl(() => {
       const s = live.summary();
       print(`kite-live: ${formatIstInstant(clock.now())}${SEP}day ${s.dayStatus}${SEP}${s.withQuote}/${s.stocks} quotes${SEP}${s.withBook} books${SEP}${s.withFutures} futures${SEP}${s.excludedTotal} excluded${s.state === 'ok' ? '' : `${SEP}${s.state}`}`);
     }, BUILD.logEveryMs),
   ];
   const stop = async () => {
-    for (const timer of timers) clearInterval(timer);
+    for (const timer of timers) clearIntervalImpl(timer);
     if (stream !== null) stream.stop();
     await server.close();
   };

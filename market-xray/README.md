@@ -25,6 +25,7 @@ Each needs the Kite login of the day (`npm run kite:login`, valid until 06:00 IS
 | `npm run kite:login`, `kite:check` | Log in to Kite yourself in the browser; check the session and market-data access. |
 | `npm run kite:instruments` | Save today's NSE and NFO instrument lists by validity date, with a sidecar (MASTER.md). |
 | `npm run kite:universe` | Seal the day's F&O-stock universe into `data/universe/` (MASTER.md). |
+| `npm run kite:morning` | The morning job: opens the Kite login with a Mac notification and an iMessage, waits for your login until 11:00 IST, then refreshes the lists and the universe from 09:00 IST. `node adapters/kite/morning.js --setup` saves the iMessage address; `--install` and `--uninstall` add or remove the 07:45 IST weekday launchd job. |
 | `npm run storage:ack` | Acknowledge the Kite storage caveat once, in a terminal, and record the Supabase region (STORAGE.md). |
 | `npm run storage:check -- --store local\|supabase` | Read-only health and security check of a store. |
 | `npm run storage:purge -- --store local\|supabase\|both` | List row counts; with `--yes`, delete every stored row. |

@@ -5,7 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   waitMsUntilDeadline, MIN_WAIT_MS, istDateOf, hasTodaysSession, checkHandle, plistXml, commandFileText, osascriptArgs, SCHEDULE, JOB_LABEL, MESSAGES,
+  loginDeadline, msUntilListsReady,
 } from '../adapters/kite/morning.js';
+import { listValidity } from '../adapters/kite/master.js';
 
 const ist = (text) => Date.parse(`${text}+05:30`);
 
@@ -64,8 +66,31 @@ test('KITE-46 the Terminal command file quotes every path and argument', () => {
 });
 
 test('KITE-45 reminder texts carry no link, key or token', () => {
-  for (const [name, text] of Object.entries(MESSAGES)) {
+  for (const [name, value] of Object.entries(MESSAGES)) {
+    const text = typeof value === 'function' ? value('11:00') : value;
     assert.doesNotMatch(text, /https?:|api_key|access_token|secret/i, name);
     assert.ok(text.length <= 200, `${name} fits a phone notification`);
   }
+});
+
+test('KITE-48 the morning refresh waits for 09:00 IST, the earliest the day\'s lists can be dated without Last-Modified', () => {
+  assert.equal(msUntilListsReady(ist('2026-10-14T07:45:00')), 75 * 60000);
+  assert.equal(msUntilListsReady(ist('2026-10-14T08:59:00')), 60000);
+  assert.equal(msUntilListsReady(ist('2026-10-14T09:00:00')), 0);
+  assert.equal(msUntilListsReady(ist('2026-10-14T13:05:00')), 0);
+  // The wait ends exactly where the list validity rule (MASTER, D08) starts to date a list by its retrieval.
+  for (const start of ['2026-10-14T07:45:00', '2026-10-14T08:59:30']) {
+    const readyMs = ist(start) + msUntilListsReady(ist(start));
+    assert.deepEqual(listValidity({ retrievedAt: new Date(readyMs).toISOString(), lastModified: null }), { validFor: '2026-10-14', basis: 'retrieved-after-0900' });
+    assert.throws(() => listValidity({ retrievedAt: new Date(readyMs - 60000).toISOString(), lastModified: null }), (error) => error.code === 'snapshot_date');
+  }
+});
+
+test('KITE-49 the reminder texts name the deadline the helper really waits for', () => {
+  assert.deepEqual(loginDeadline(ist('2026-10-14T07:45:00')), { waitMs: 3.25 * 3600000, text: '11:00' });
+  assert.deepEqual(loginDeadline(ist('2026-10-14T11:40:00')), { waitMs: MIN_WAIT_MS, text: '12:10' }, 'a late run (the Mac was asleep at 07:45)');
+  assert.equal(loginDeadline(ist('2026-10-14T13:05:20')).text, '13:35');
+  assert.equal(MESSAGES.waiting('12:10'), 'Kite login is waiting on your Mac. The login page is open in your browser; log in there by 12:10 IST.');
+  assert.match(MESSAGES.phoneWaiting('12:10'), /by 12:10 IST\.$/);
+  assert.equal(MESSAGES.timeout('12:10'), 'Kite login was not completed by 12:10 IST. Run npm run kite:login when you are at the Mac.');
 });

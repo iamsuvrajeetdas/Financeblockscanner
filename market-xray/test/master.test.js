@@ -12,7 +12,7 @@ import {
 } from '../adapters/kite/master.js';
 import {
   buildUniverse, canonicalUniverseJson, parseUniverse, assertUniverseFor, tokenIndex, universeInstruments, universeEquityInstrument,
-  memberInstrumentKey, universeChanges, UNIVERSE_FIELDS, SOURCE_FIELDS, COUNT_FIELDS, MEMBER_FIELDS, EQUITY_FIELDS, FUTURE_FIELDS,
+  memberInstrumentKey, universeChanges, UNIVERSE_FIELDS, SOURCE_FIELDS, COUNT_FIELDS, MEMBER_FIELDS, EQUITY_FIELDS, FUTURE_FIELDS, MAX_MEMBER_CHANGE_PERMILLE,
 } from '../adapters/kite/universe.js';
 import {
   sha256Hex, writeListFiles, listDates, readListDay, loadMaster, sealUniverse, writeUniverseSnapshot, readUniverseSnapshot, latestUniverseDate,
@@ -189,6 +189,24 @@ test('MASTER-5 the universe is every equity underlying a stock future', () => {
   const ten = { date: '2026-10-09', members: [...draft.members, ...Array.from({ length: 7 }, (_, i) => ({ symbol: `ZZ${i}` }))] };
   expectContractCode(assert, () => buildUniverse(day, { builtAt: BUILT, previous: ten }), 'bad_enum', '7 removed of 10 is above 10%');
   expectContractCode(assert, () => buildUniverse(day, { builtAt: '2026-10-12T20:14:59+05:30' }), 'time_order');
+});
+
+test('MASTER-5 a change of exactly 10% of the previous members builds; one more member is refused without --accept-change', () => {
+  assert.equal(MAX_MEMBER_CHANGE_PERMILLE, 100);
+  // A 30-member day: the three synthetic stocks plus 27 copies of SYNA under new names, each with its own tokens and future.
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const extra = Array.from({ length: 27 }, (_, i) => `STK${letters[Math.floor(i / 26)]}${letters[i % 26]}`);
+  const synaEq = NSE_ROWS.find((r) => r.tradingsymbol === 'SYNA');
+  const synaFut = NFO_ROWS.find((r) => r.tradingsymbol === 'SYNA26OCTFUT');
+  const nse = [...NSE_ROWS, ...extra.map((symbol, i) => ({ ...synaEq, instrument_token: String(910000 + i), exchange_token: String(5000 + i), tradingsymbol: symbol, name: `${symbol} LTD` }))];
+  const nfo = [...NFO_ROWS, ...extra.map((symbol, i) => ({ ...synaFut, instrument_token: String(810000 + i), exchange_token: String(6000 + i), tradingsymbol: `${symbol}26OCTFUT`, name: symbol }))];
+  const day = dayOf({ date: '2026-10-12', nse, nfo });
+  const full = buildUniverse(day, { builtAt: BUILT });
+  assert.equal(full.members.length, 30);
+  const previous = { date: '2026-10-09', members: full.members.map((m) => ({ symbol: m.symbol })) };
+  assert.equal(buildUniverse(day, { builtAt: BUILT, previous, exclude: extra.slice(0, 3) }).members.length, 27, '3 of 30 removed is 10%, allowed');
+  expectContractCode(assert, () => buildUniverse(day, { builtAt: BUILT, previous, exclude: extra.slice(0, 4) }), 'bad_enum', '4 of 30 removed is above 10%');
+  assert.equal(buildUniverse(day, { builtAt: BUILT, previous, exclude: extra.slice(0, 4), acceptChange: true }).members.length, 26);
 });
 
 test('MASTER-6 exclude changes membership and is recorded sorted; include does not exist', () => {

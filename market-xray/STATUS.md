@@ -82,7 +82,7 @@ What it already does that neither of those does: the detail puts the Now price, 
 
 ## Also in the repository
 
-The morning Kite login reminder (`adapters/kite/morning.js`, tests KITE-40 to KITE-46), added by the lead outside the eight packages: on weekdays at 07:45 IST it opens the Kite login in a Terminal window with a Mac notification and an iMessage. It has no npm script yet (`../NEXT_SESSION.md`).
+The morning Kite login job (`npm run kite:morning`, `adapters/kite/morning.js`, tests KITE-40 to KITE-49), added by the lead outside the eight packages: on weekdays at 07:45 IST launchd opens it in a Terminal window. It opens the Kite login with a Mac notification and an iMessage, and waits for your login until 11:00 IST (30 minutes after a late start; the texts name the real deadline). Only a successful login or that deadline ends the wait. From 09:00 IST, the earliest a list without Last-Modified can be dated, it refreshes the instrument lists and the universe. On a month's first weekday such a list still cannot be dated (MASTER), so that day's refresh reports a problem unless Kite sends Last-Modified. It does not yet run `bars:fetch` or `history` (`../NEXT_SESSION.md`).
 
 ## Proposed, not implemented
 
@@ -107,17 +107,41 @@ npm test
 
 | Pass | Time zone | Tests | Result (13 Oct 2026) |
 |---|---|---|---|
-| 1 | UTC | 487 | 487 pass, 0 fail, 0 skipped |
-| 2 | America/New_York | 487 | 487 pass, 0 fail, 0 skipped |
-| 3 | America/St_Johns | 487 | 487 pass, 0 fail, 0 skipped |
+| 1 | UTC | 498 | 498 pass, 0 fail, 0 skipped |
+| 2 | America/New_York | 498 | 498 pass, 0 fail, 0 skipped |
+| 3 | America/St_Johns | 498 | 498 pass, 0 fail, 0 skipped |
 
-Every feature-detected skip in the package tests is active after integration (`# skipped 0` in each pass). Run on 13 Oct 2026 with Node 22.22.0; each pass took 20–55 seconds on this Mac. Tests make no network call: Kite and Supabase are faked in-process, and the only sockets are test servers bound to 127.0.0.1 and closed afterwards (the Kite login callback, the live server and a fake Kite WebSocket). `npm test` does not type-check; `jsconfig.json` gives editor hints only. Browser checks are in `ui/VERIFICATION.md`; the slice 3 panel and the slice 4 page have not yet had a browser pass.
+Every feature-detected skip in the package tests is active after integration (`# skipped 0` in each pass). Run on 13 Oct 2026 with Node 22.22.0, after the review fixes below; each pass took 10–55 seconds on this Mac, and any single test is stopped after 120 s (`--test-timeout`), so a hang fails the run instead of stalling it. Tests make no network call: Kite and Supabase are faked in-process, and the only sockets are test servers bound to 127.0.0.1 and closed afterwards (the Kite login callback, the live server and a fake Kite WebSocket). `npm test` does not type-check; `jsconfig.json` gives editor hints only. Browser checks are in `ui/VERIFICATION.md`; the slice 3 panel and the slice 4 page have not yet had a browser pass.
 
 ## Review
 
 An adversarial review checked slice 1 through five lenses (honesty of wording, time and hindsight, plan conformance, input hardening, document accuracy); its findings, a second round and a mutation check are all applied. Slice 2 had a plan review and a code review (12 reproduced defects, all fixed, `ui/VERIFICATION.md`).
 
 The 12–13 Oct build was planned from four designs and two rounds of critics (decisions D01–D46 and lead amendments A1–A8 in `plans/slices-3-4/COMMON.md`, one brief per package beside it), then built as eight packages. Each package was verified by an independent adversarial pass with edge-case scripts, and its fixes re-checked. The low-severity findings that remain open are listed in TODOS.md under "Open findings from the build".
+
+A cross-cutting review of the integrated build followed on 13 Oct, along seven lines: integration, honesty, security, Kite, history, storage and tests. A skeptic tried to refute each finding by reproducing it. It confirmed 18 reports, two of them the same morning-refresh problem, so 17 defects. All 17 are fixed. Each fix has a test that fails without it: a mutation check undid every fix in a scratch copy, and the test caught each one.
+
+- **Honesty.**
+  - The live coverage line counted stale and after-hours quotes as "with a current price". It now counts only quotes that are current at the payload's time.
+  - The lookup showed at most 50 excluded records as the total. The full count (`excludedTotal`) now reaches the page.
+  - With `--no-stream`, a session Kite ended early kept reading "prices from periodic quote requests". It now reads "session expired".
+  - The morning texts always said 11:00, even when a late run waited longer. They now name the real deadline.
+- **Security.**
+  - Any request to the login callback, even an image on another web page, ended the morning job's three-hour wait. The helper now answers only a top-level navigation to its own host. In the morning job, only a successful login or the deadline ends the wait.
+  - A blank `MARKET_XRAY_CONFIG_DIR` put the Kite session file in the working folder. A blank value now counts as unset, as it already did for the Supabase settings.
+- **Integration.**
+  - Setup evidence used a deny-list. The new history values therefore crashed `makeSetupCandidate` with a TypeError, or were accepted but could not be revived. Evidence is now limited to the display kinds.
+  - The 07:45 morning job refreshed the instrument lists before 09:00 IST, which the list validity rule (D08) refuses. It now waits until 09:00. It also had no npm script; `npm run kite:morning` now exists.
+  - The repository README still described slice 2. It now matches this file.
+- **Storage.** A split restatement reset every `differs` bar to `unchecked`, so known-bad candles came back into history. The mark now survives a restatement.
+- **History.** `measureOutcomes` trusted a revived match set's own criteria, so a hand-edited set could measure closes after its reference. The set's criteria must now equal its rule's.
+- **Tests.**
+  - `npm test` hung instead of failing if the event-stream client limit regressed. Each test now stops after 120 s, and SERVE-5 checks the ninth client's status without waiting for its stream to end.
+  - UI-42 compared `ui/sections.js` with itself. It now compares against a golden file made from main's detail before the extraction (`test/_support/slice2-detail-golden.json`), and pins the primary marker and the newest-first earlier versions.
+  - CAL-3 took its 20-series threshold from the constant under test; it now uses the number 20.
+  - Several limits were untested at their boundaries: the matcher's inclusive limits and trend gate, the universe's 10% change limit, run retention and the restatement price tolerance. Each now has a boundary test.
+
+One unconfirmed low-priority note was not acted on. The history test files are slow (about 10 s of CPU each), because every test rebuilds a 3-year store. That is a speed issue, not a defect, and is listed in TODOS.md.
 
 ## Next step
 
@@ -130,7 +154,7 @@ User actions, in order:
    4. In your own terminal: `cd market-xray && npm run storage:ack`. Type the acceptance phrase and the region from step 1, or `-` if unknown. A region other than `ap-south-1` is recorded and shown as a warning; `--store local` keeps the data on this computer instead.
    5. `npm run storage:check -- --store supabase`: expect migration 001, a clean security report (RLS on 7/7 tables, 0 policies, no `anon` or `authenticated` privileges or schema usage) and anon access blocked.
 2. **Secret key** (only if `storage:check` reports `auth_rejected`): create a new secret key in Settings › API Keys, run `npm run secret:set -- supabase`, paste it at the hidden prompt, then delete the old key in the dashboard.
-3. **Each trading day, after 09:00 IST:** `npm run kite:login` (log in to Kite yourself), then `npm run kite:instruments`, `npm run kite:universe`, `npm run bars:fetch -- --store supabase` (or `local`), and `npm run history -- --store supabase --universe`. In market hours, `npm run live -- --store supabase` and open `http://127.0.0.1:4175/ui/live.html`.
+3. **Each trading day, after 09:00 IST:** `npm run kite:login` (log in to Kite yourself), then `npm run kite:instruments`, `npm run kite:universe`, `npm run bars:fetch -- --store supabase` (or `local`), and `npm run history -- --store supabase --universe`. The morning job (`npm run kite:morning`, run by launchd at 07:45 IST) covers the login, the lists and the universe; the last two commands are still run by hand. In market hours, `npm run live -- --store supabase` and open `http://127.0.0.1:4175/ui/live.html`.
 
 What the first runs must confirm:
 

@@ -9,7 +9,7 @@ import { expectCode } from './_support/date-guard.js';
 import { buildSessionCalendar } from '../src/calendar.js';
 import { compareHistory, countComparable, reviveComparisonResult } from '../src/comparison.js';
 import { comparisonView } from '../src/comparison-display.js';
-import { featureTable, weekdaySessions, expectContractCode, TEST_DEF, plantedTable, seriesFrom } from './_support/history-builders.js';
+import { featureTable, weekdaySessions, expectContractCode, TEST_DEF, plantedTable, seriesFrom, testDef } from './_support/history-builders.js';
 
 const REF = { returnPpm: 20000, rv: 280 };
 const UP = { returnPpm: 20000, rv: 300 };
@@ -197,4 +197,30 @@ test('EPIS-9 a reference with no session in its window gets an empty window and 
   assert.deepEqual(toPlainData(ms.searchWindow), { ...empty, from: '2026-10-10', to: '2026-10-11' });
   assert.deepEqual(toPlainData(ms.counts), zero);
   assert.equal(match(t, 'baseline', { windowFrom: '2026-10-09' }).searchWindow.sessions, 1, 'a window holding the Friday has one session');
+});
+
+test('EPIS-10 the matching limits are inclusive at their displayed precision, and a trend gate excludes another trend', () => {
+  const n = 120;
+  /** The labels of the matched episodes for a reference and marks keyed by sessions before it. */
+  const matched = (reference, marks, label, definition = PROPOSED_COMPARISON) => {
+    const t = featureTable({ n, end: END, definition, spec: (i) => (i === n - 1 ? reference : marks[n - 1 - i]) });
+    const ms = matchEpisodes({ instrument: t.instrument, features: t.features, referenceId: t.features.at(-1).eventId, calendar: t.calendar,
+      definition, cohort: 'matched', asOf: t.series.availableAt });
+    return ms.episodes.map((e) => label[n - 1 - t.sessions.indexOf(e.sessionDate)]);
+  };
+  assert.deepEqual([PROPOSED_COMPARISON.move.zToleranceHundredths, PROPOSED_COMPARISON.volume.toleranceFactor], [100, 2]);
+  // Reference z 2.00 and 2.80× volume; the episodes are spaced past the cooldown.
+  const reference = { returnPpm: 20000, rv: 280, trend: 'up' };
+  const marks = {
+    80: { returnPpm: 30000, rv: 300, trend: 'up' }, 70: { returnPpm: 30100, rv: 300, trend: 'up' },
+    60: { returnPpm: 20000, rv: 560, trend: 'up' }, 50: { returnPpm: 20000, rv: 561, trend: 'up' },
+    40: { returnPpm: 20000, rv: 300, trend: 'down' },
+  };
+  const label = { 80: 'z 1.00 apart', 70: 'z 1.01 apart', 60: 'volume exactly 2×', 50: 'volume 2× + 0.01', 40: 'other trend' };
+  assert.deepEqual(matched(reference, marks, label), ['z 1.00 apart', 'volume exactly 2×', 'other trend'], 'trend is shown, not matched');
+  const gated = testDef({ ruleVersion: 'test-gated-0', trend: { ...TEST_DEF.trend, gate: true } });
+  assert.deepEqual(matched(reference, marks, label, gated), ['z 1.00 apart', 'volume exactly 2×'], 'a gated rule drops the other trend');
+  // The lower volume limit: half the reference matches, a hundredth less does not (both high-volume sessions).
+  const half = matched({ returnPpm: 20000, rv: 600 }, { 60: { returnPpm: 20000, rv: 300 }, 50: { returnPpm: 20000, rv: 299 } }, { 60: 'exactly half', 50: 'half − 0.01' });
+  assert.deepEqual(half, ['exactly half']);
 });

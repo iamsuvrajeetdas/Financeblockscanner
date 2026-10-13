@@ -335,6 +335,31 @@ test('FETCH-10 a restatement inside the overlap escalates to a reconcile that wr
   assert.equal(classifyRestatement([pair('900', '450', 100, 200), pair('800', '400.5', 100, 199)]).uniformPriceRatio, '1.9988');
   assert.equal(classifyRestatement([pair('900', '450', 100, 200), pair('800', '380', 100, 200)]).uniformPriceRatio, null, 'ratios 2.00 and 2.11 are not one adjustment');
   assert.equal(classifyRestatement([pair('900', '450', 0, 200)]).uniformPriceRatio, null, 'a zero stored volume cannot be classified');
+  // The price tolerance alone decides when the volume ratios agree exactly (0.5% of the mean ratio).
+  assert.deepEqual([DAILY_BAR_POLICY.ratioPriceTolerance, DAILY_BAR_POLICY.ratioVolumeTolerance], [0.005, 0.01]);
+  assert.equal(classifyRestatement([pair('900', '450', 100, 200), pair('800', '400', 100, 200), pair('905.4', '450', 100, 200)]).uniformPriceRatio, null,
+    'price ratios 0.6% apart are not one adjustment');
+  assert.equal(classifyRestatement([pair('900', '450', 100, 200), pair('901.8', '450', 100, 200)]).uniform, true, 'price ratios 0.2% apart are one adjustment');
+});
+
+test('FETCH-10 a split restatement keeps a differs bar a gap in history; other marks are reset to unchecked', async () => {
+  const w = world();
+  await w.run();
+  w.clock.set(MORNING);
+  w.kite.setOhlc('NSE:SYNA', 882.5);
+  await w.run();
+  assert.equal((await barOn(w.store, 'SYNA', '2026-10-12')).closeCheck, 'differs', 'the 886 candle missed the closing auction');
+  assert.equal((await barOn(w.store, 'SYNA', '2026-10-09')).closeCheck, 'matches');
+  w.kite.setThrough('2026-10-13');
+  w.kite.restate(tokenOf('SYNA'), '2026-10-13');
+  w.clock.set(DAY_AFTER);
+  const after = await w.run();
+  const entry = (await w.store.getFetchLog({ runId: after.runId })).find((e) => e.instrumentKey === keyOf('SYNA'));
+  assert.deepEqual([entry.outcome, entry.restatement.uniform, entry.restatement.uniformPriceRatio], ['restated', true, '2.0000']);
+  const twelfth = await barOn(w.store, 'SYNA', '2026-10-12');
+  assert.deepEqual([twelfth.close, twelfth.revision, twelfth.closeCheck], ['443', 2, 'differs'], 'halving a candle does not add the auction it missed');
+  assert.ok(!(await barsOf(w.store, 'SYNA', 'usable')).some((b) => b.sessionDate === '2026-10-12'), 'still a gap in history');
+  assert.equal((await barOn(w.store, 'SYNA', '2026-10-09')).closeCheck, 'unchecked', 'a matches mark is reset with the restatement');
 });
 
 test('FETCH-11 a network error on stock 3 of 4 makes the run partial; the rerun fetches only that stock and ends equal to an uninterrupted run', async () => {
@@ -655,6 +680,11 @@ test('FETCH-18 the universe is mirrored to the store: written, then unchanged on
   const next = await w.run();
   assert.equal(next.counts.universe, 'unchanged', 'the 12 Oct snapshot serves the next morning too');
   assert.deepEqual(universeRowFor(universe, 'synthetic').document, universe);
+  // Retention (D46): snapshots before the history window and runs older than 90 days.
+  assert.equal(DAILY_BAR_POLICY.runsRetentionDays, 90);
+  const spy = spyStore(w.store);
+  await w.run(['--store', 'local'], { store: spy.store });
+  assert.deepEqual(spy.calls.filter((c) => c.name === 'prune').map((c) => c.input), [{ universeBefore: '2023-10-13', runsBefore: '2026-07-15' }]);
 });
 
 test('FETCH-7 planFor, reconcileDue and diffWindow follow the plan rules', () => {

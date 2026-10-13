@@ -6,6 +6,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { request } from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { parseEnv, loadConfig, requireSecret, loginUrl, redirectUrl, configDir, configFile, sessionFile } from '../adapters/kite/config.js';
 import { checksum, sessionExpiry, exchangeRequestToken, saveSession, loadSession, sessionRecord, kiteGet } from '../adapters/kite/session.js';
 import { startCallbackServer, main as loginMain } from '../adapters/kite/login.js';
@@ -23,6 +25,24 @@ const tempEnv = (fileText) => {
   return { dir, env };
 };
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+
+/** The headers a browser sends when it follows Kite's redirect: a top-level navigation from kite.zerodha.com. */
+const NAVIGATION = Object.freeze({ 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'cross-site' });
+
+/** One GET to the local callback server with node:http (fetch would add Sec-Fetch-Mode: cors). Fails after 5 s. */
+function navigate(url, headers = NAVIGATION) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { text += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    req.setTimeout(5000, () => req.destroy(new Error(`no answer from ${new URL(url).pathname} within 5 s`)));
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 test('KITE-1 settings load from the private file or the environment, with fix-it errors', () => {
   assert.deepEqual(parseEnv('# c\nA=1\nB="two"\n\nC = three \nbad\n'), { A: '1', B: 'two', C: 'three' });
@@ -79,14 +99,14 @@ test('KITE-4 sessions are saved privately and refused once expired', () => {
 
 test('KITE-5 the local callback server accepts only a successful Kite redirect', async () => {
   const ok = await startCallbackServer({ port: 0, onRequestToken: async (t) => `got ${t}.` });
-  const notFound = await fetch(`http://127.0.0.1:${ok.port}/other`);
+  const notFound = await navigate(`http://127.0.0.1:${ok.port}/other`);
   assert.equal(notFound.status, 404);
-  const hit = await fetch(`http://127.0.0.1:${ok.port}/kite/callback?action=login&status=success&request_token=req12345abc`);
+  const hit = await navigate(`http://127.0.0.1:${ok.port}/kite/callback?action=login&status=success&request_token=req12345abc`);
   assert.equal(hit.status, 200);
-  assert.match(await hit.text(), /got req12345abc\. You can close this tab\./);
+  assert.match(hit.text, /got req12345abc\. You can close this tab\./);
   assert.equal(await ok.done, 'got req12345abc.');
   const bad = await startCallbackServer({ port: 0, onRequestToken: async () => 'never' });
-  const res = await fetch(`http://127.0.0.1:${bad.port}/kite/callback?status=error`);
+  const res = await navigate(`http://127.0.0.1:${bad.port}/kite/callback?status=error`);
   assert.equal(res.status, 400);
   await assert.rejects(bad.done, /without a successful login \(status error\)/);
   const slow = await startCallbackServer({ port: 0, onRequestToken: async () => 'x', timeoutMs: 30 });
@@ -100,7 +120,7 @@ test('KITE-6 login end to end with a fake Kite: the session is saved, the token 
     const fetchImpl = async () => json(200, { status: 'success', data: { access_token: 'secret-token-value', user_id: 'AB1234', user_name: 'Test User' } });
     const run = loginMain({ env, print: (l) => lines.push(l), fetchImpl });
     for (let i = 0; i < 50 && !lines.some((l) => l.includes('Waiting')); i++) await new Promise((r) => setTimeout(r, 10));
-    const res = await fetch('http://127.0.0.1:48765/kite/callback?status=success&request_token=req12345abc');
+    const res = await navigate('http://127.0.0.1:48765/kite/callback?status=success&request_token=req12345abc');
     assert.equal(res.status, 200);
     await run;
     assert.ok(lines.some((l) => l.includes(`api_key=${KEY}`)), 'the login link is printed');
@@ -223,4 +243,68 @@ test('KITE-9 a settings file other users can read is refused, and tests can neve
   assert.throws(() => configDir({}), /^Error: test_guard: tests must set MARKET_XRAY_CONFIG_DIR/);
   assert.throws(() => sessionFile({}), /test_guard/);
   assert.throws(() => loadConfig({ KITE_API_KEY: KEY }), /test_guard/);
+  // A blank override counts as unset (as in the Supabase settings reader): never the working folder.
+  for (const blank of ['', '  ']) {
+    assert.throws(() => configDir({ MARKET_XRAY_CONFIG_DIR: blank }), /test_guard/, JSON.stringify(blank));
+    assert.throws(() => sessionFile({ MARKET_XRAY_CONFIG_DIR: blank }), /test_guard/, JSON.stringify(blank));
+  }
+  // Outside the test runner a blank override gives the default folder, the same one for both readers.
+  const home = mkdtempSync(join(tmpdir(), 'mx-home-'));
+  try {
+    const script = `const k = await import(${JSON.stringify(new URL('../adapters/kite/config.js', import.meta.url).href)});
+const s = await import(${JSON.stringify(new URL('../adapters/secrets/env-file.js', import.meta.url).href)});
+console.log(JSON.stringify([k.sessionFile({ MARKET_XRAY_CONFIG_DIR: '' }), k.configDir({ MARKET_XRAY_CONFIG_DIR: ' ' }), s.configDir({ MARKET_XRAY_CONFIG_DIR: '' })]));`;
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8' });
+    const folder = join(home, '.config', 'market-xray');
+    assert.deepEqual(JSON.parse(out), [join(folder, 'kite-session.json'), folder, folder]);
+    assert.deepEqual(readdirSync(home), [], 'nothing is read or written');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('KITE-47 the callback helper answers only a navigation to its own host, and the morning wait ends only on a login or the timeout', async () => {
+  const exchanged = [];
+  const problems = [];
+  const helper = await startCallbackServer({
+    port: 0, timeoutMs: 10000, keepWaiting: true, onProblem: (message) => problems.push(message),
+    onRequestToken: async (token) => {
+      exchanged.push(token);
+      if (token === 'stray0000abc') throw new Error('Kite answered 403 to the token exchange');
+      return 'Logged in.';
+    },
+  });
+  let settled = false;
+  helper.done.then(() => { settled = true; }, () => { settled = true; });
+  try {
+    const base = `http://127.0.0.1:${helper.port}/kite/callback`;
+    const pending = async (label) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(settled, false, `${label} must not end the wait`);
+    };
+    // What a page in the browser can send without navigating: an image, a script, a fetch.
+    for (const headers of [
+      { 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'image', 'Sec-Fetch-Site': 'cross-site' },
+      { 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Site': 'cross-site' },
+      { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'cross-site' },
+    ]) {
+      assert.equal((await navigate(`${base}?status=success&request_token=stray0000abc`, headers)).status, 403, JSON.stringify(headers));
+    }
+    assert.equal((await navigate(`${base}?status=x`, { ...NAVIGATION, Host: `evil.test:${helper.port}` })).status, 421, 'a foreign Host (DNS rebinding)');
+    assert.deepEqual(exchanged, [], 'no refused request reaches the token exchange');
+    await pending('a refused request');
+    // A navigation without a successful login, or with a token Kite refuses, is answered and the helper keeps listening.
+    assert.equal((await navigate(`${base}?status=x`)).status, 400);
+    assert.equal((await navigate(base)).status, 400);
+    assert.equal((await navigate(`${base}?status=success&request_token=stray0000abc`)).status, 502);
+    await pending('an unsuccessful redirect');
+    assert.deepEqual(problems, [
+      'Kite redirect without a successful login (status x)', 'Kite redirect without a successful login (status missing)', 'Kite answered 403 to the token exchange',
+    ]);
+    // The real redirect still works afterwards.
+    const real = await navigate(`${base}?status=success&request_token=req12345abc`, { ...NAVIGATION, Host: `localhost:${helper.port}` });
+    assert.equal(real.status, 200);
+    assert.equal(await helper.done, 'Logged in.');
+    assert.deepEqual(exchanged, ['stray0000abc', 'req12345abc']);
+  } finally {
+    await helper.close();
+  }
 });

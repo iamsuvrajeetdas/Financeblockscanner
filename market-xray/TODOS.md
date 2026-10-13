@@ -80,6 +80,7 @@ Found by the package verification passes; none blocks the next steps. Each names
 - **LIVECORE, `src/session.js`:** `classifyDay` treats `closedDates: null` as an empty list instead of refusing it.
 - **LIVECORE, `adapters/kite/live-map.js` (spec gap):** the phase of a book from an earlier IST date is computed with today's day status; age staleness hides it today. LIVERUN should pass `unknown` when the book's date is not today.
 - **HISTORY, storage (optional):** `daily_bars.volume` in `001_init.sql` allows up to 2^53−1 while `makeDailyBarSeries` refuses more than 10^13 (`MAX_BAR_VOLUME`); the history job refuses such a stock per stock.
+- **Tests, speed (optional):** `test/daily-bars-job.test.js` and `test/history-job.test.js` take about 10 s of CPU each, because every test backfills a fresh 3-year store and every stored bar is checked again on each read. Seeding one store per file and copying its folder for each test, or setting `MX_HISTORY_DAYS` to about 120 where the window does not matter, would shorten `npm test`.
 
 ## Probe review follow-ups (minor)
 

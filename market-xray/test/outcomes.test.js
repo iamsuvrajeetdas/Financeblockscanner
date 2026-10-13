@@ -2,7 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeEventOutcome, summarizeOutcomes, outcomeId, moveOf } from '../src/outcomes.js';
-import { compareHistory } from '../src/comparison.js';
+import { compareHistory, reviveHistoryRecord } from '../src/comparison.js';
+import { measureOutcomes } from '../src/outcomes.js';
+import { buildPriceVolumeEvents, matchFeatures } from '../src/features.js';
+import { matchEpisodes } from '../src/matcher.js';
 import { comparisonView } from '../src/comparison-display.js';
 import { buildSessionCalendar } from '../src/calendar.js';
 import { barSeriesFingerprint } from '../src/bars.js';
@@ -10,7 +13,7 @@ import { medianOfInts, ratioPpm, toPlainData } from '../src/exact.js';
 import { HISTORY_TEXT } from '../src/history-text.js';
 import { formatDate } from '../src/time.js';
 import { expectCode } from './_support/date-guard.js';
-import { testDef, sessionsOf, plantedTable, seriesFrom, stockFor, finalAfter, priceText, expectContractCode } from './_support/history-builders.js';
+import { testDef, sessionsOf, plantedTable, seriesFrom, stockFor, finalAfter, priceText, expectContractCode, TEST_DEF } from './_support/history-builders.js';
 
 const END = '2026-10-09';
 /** z tolerance wide open: these tests are about outcomes, not move sizes. */
@@ -156,4 +159,42 @@ test('OUT-5 the same-stock baseline needs 20 matured episodes', () => {
   const view20 = comparisonView(twenty, { asOf: finalAfter(END), policy: POLICY });
   assert.match(view20.baseline.title, /^Same-stock baseline · 20 episodes since \d\d [A-Z][a-z]{2} 20\d\d · volume condition removed$/);
   assert.equal(view20.baseline.rows.length, 3);
+});
+
+test('OUT-6 measureOutcomes refuses a match set whose criteria are not its rule\'s, so no close after the set\'s reference is measured', () => {
+  const days = sessionsOf(260, { end: END });
+  const series = seriesFrom({ rows: plantedTable(3, days.length, [[30, 110, 280], [61, 100, 300]], { sessions: days, noise: 'quiet' }) });
+  const asOf = finalAfter(END);
+  const calendar = buildSessionCalendar([series], { asOf, definition: TEST_DEF });
+  const features = matchFeatures(buildPriceVolumeEvents({ series, calendar, definition: TEST_DEF, asOf }));
+  const reference = features[days.length - 1 - 30];
+  const matchSet = matchEpisodes({ instrument: series.instrument, features, referenceId: reference.eventId, calendar, definition: TEST_DEF, cohort: 'matched', asOf });
+  const measure = (set) => measureOutcomes({ matchSet: set, series, calendar, definition: TEST_DEF, asOf, scope: 'selected' });
+  const honest = measure(matchSet);
+  assert.ok(honest.length > 0);
+  for (const o of honest) for (const h of o.horizons) assert.ok(h.sessionIndex <= matchSet.reference.sessionIndex, 'every measured close is at or before the reference');
+
+  // A hand-edited set: the reference moved to the session after its episode and a maturity of 1 session.
+  const plain = toPlainData(matchSet);
+  const e = plain.episodes[0];
+  const newRef = days[e.sessionIndex + 1];
+  const newId = e.id.replace(matchSet.reference.sessionDate, newRef);
+  plain.reference = { ...plain.reference, sessionIndex: e.sessionIndex + 1, sessionDate: newRef };
+  plain.searchWindow = { from: days[e.sessionIndex], to: days[e.sessionIndex], sessions: 1, sessionsWithFeatures: 1, sessionsWithoutBar: 0, firstWithFeatures: days[e.sessionIndex], lastWithFeatures: days[e.sessionIndex] };
+  plain.criteria.maturityHorizon = 1;
+  plain.episodes = [{ ...e, id: newId, status: 'matured', maturesOn: newRef, remaining: 0 }];
+  plain.counts = { found: 1, matured: 1, pending: 0, continuingSessions: 0, suppressedByCooldown: 0 };
+  plain.selected = plain.selected.map((sel) => ({ ...sel, ids: [newId] }));
+  plain.id = plain.id.replace(matchSet.reference.sessionDate, newRef);
+  const forged = reviveHistoryRecord(JSON.stringify(plain));
+  assert.equal(forged.ruleVersion, TEST_DEF.ruleVersion, 'the record names the rule but not its maturity');
+  expectContractCode(assert, () => measure(forged), 'series_mismatch', 'a maturity of 1 session under a rule whose longest horizon is 5');
+  expectContractCode(assert, () => measureOutcomes({ matchSet: forged, series, calendar, definition: TEST_DEF, asOf, scope: 'matured' }), 'series_mismatch');
+  // With the rule's maturity the edited episode cannot even be built as matured.
+  plain.criteria.maturityHorizon = 5;
+  expectContractCode(assert, () => reviveHistoryRecord(JSON.stringify(plain)), 'episode_invalid');
+  // Any other criterion that differs from the rule is refused too.
+  const loose = toPlainData(matchSet);
+  loose.criteria.zToleranceHundredths = 150;
+  expectContractCode(assert, () => measure(reviveHistoryRecord(JSON.stringify(loose))), 'series_mismatch', 'a wider z tolerance than the rule');
 });

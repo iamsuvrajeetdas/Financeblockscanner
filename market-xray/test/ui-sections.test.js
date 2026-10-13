@@ -1,17 +1,19 @@
 // Slice 4: the evidence-section builders shared by the slice 2 detail and the live
-// lookup (ui/sections.js). UI-42 proves the extraction is byte-identical for setups;
-// UI-43 builds the same sections for a live context with no primary record.
+// lookup (ui/sections.js). UI-42 proves the extraction is byte-identical for setups,
+// against a golden file made from the slice 2 detail before the extraction; UI-43 builds
+// the same sections for a live context with no primary record.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildEvidenceSections, nowBlock, primaryRecord, pick, titleFor, kindForSection } from '../ui/sections.js';
 import { buildDetail } from '../ui/model.js';
 import { candidates, FIXTURE_AS_OF, FIXTURE_POLICY, FIXTURE_REGISTRY } from '../src/fixtures.js';
 import {
-  makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeVolumeContext, makeSetupCandidate, PROPOSED_POLICY,
+  makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeVolumeContext, makeSetupCandidate, makeInstitutionalActivity, PROPOSED_POLICY,
 } from '../src/evidence.js';
 import { SOURCE_IDS, makeSourceRegistry } from '../src/sources.js';
 import { parseInstant } from '../src/time.js';
-import { quoteInput, snapshotInput, futuresInput, volumeInput, fut, AS_OF, POLICY } from './_support/builders.js';
+import { quoteInput, snapshotInput, futuresInput, volumeInput, reportInput, shares, fut, AS_OF, POLICY } from './_support/builders.js';
 import { withDateGuard } from './_support/date-guard.js';
 
 const SIX = ['orders', 'zones', 'reported', 'traded', 'volume', 'futures'];
@@ -30,6 +32,37 @@ function strings(value, path = '$', out = []) {
   return out;
 }
 
+/**
+ * The six evidence sections and Now of the slice 2 detail, made once with buildDetail() of
+ * main's ui/model.js and ui/copy.js before ui/sections.js existed (commit aec567e), for the
+ * eight setups of goldenCases(). The extraction must reproduce them byte for byte.
+ */
+const GOLDEN = JSON.parse(readFileSync(new URL('./_support/slice2-detail-golden.json', import.meta.url), 'utf8'));
+
+/** The six fixture setups, an observed setup with a book primary, and a report with two earlier versions. */
+function goldenCases() {
+  const fixtureInput = { asOf: FIXTURE_AS_OF, policy: FIXTURE_POLICY, registry: FIXTURE_REGISTRY };
+  const cases = Object.values(candidates).map((setup) => ({ setup, input: fixtureInput }));
+  const book = makeLiquiditySnapshot(snapshotInput());
+  const quote = makeQuote(quoteInput());
+  const volume = makeVolumeContext(volumeInput());
+  const liveInput = { asOf: AS_OF, policy: POLICY, registry: makeSourceRegistry({ mode: 'live', connections: { quotes: 'observed', depth: 'observed' } }) };
+  cases.push({ setup: makeSetupCandidate({
+    id: 'setup-observed', instrument: book.instrument, direction: 'buying', evidence: [quote, book, volume], primary: { recordId: book.id, selector: { side: 'bid', index: 1 } },
+    related: [], reasonCodes: ['fixture_placeholder'], asOf: AS_OF, ruleVersion: 'test-0', sourceId: 'test',
+  }), input: liveInput });
+  const v1 = makeInstitutionalActivity(reportInput({ id: 'r1', quantity: shares(500000) }));
+  const v2 = makeInstitutionalActivity(reportInput({ id: 'r2', sourceVersion: 2, supersedesSourceVersion: 1, quantity: shares(450000),
+    publishedAt: '2026-10-08T19:00:00+05:30', availableAt: '2026-10-08T19:05:00+05:30' }));
+  const v3 = makeInstitutionalActivity(reportInput({ id: 'r3', sourceVersion: 3, supersedesSourceVersion: 2, quantity: shares(400000),
+    publishedAt: '2026-10-09T09:00:00+05:30', availableAt: '2026-10-09T09:05:00+05:30' }));
+  cases.push({ setup: makeSetupCandidate({
+    id: 'setup-three-versions', instrument: v3.instrument, direction: 'buying', evidence: [v3, quote], primary: { recordId: 'r3' }, related: [v1, v2, v3],
+    reasonCodes: ['fixture_placeholder'], asOf: AS_OF, ruleVersion: 'test-0', sourceId: 'test',
+  }), input: liveInput });
+  return cases;
+}
+
 function assertSameAsDetail(setup, input) {
   const env = envFor(input);
   const detail = buildDetail(setup, input);
@@ -42,6 +75,23 @@ function assertSameAsDetail(setup, input) {
   assert.deepEqual(nowBlock(setup, env), detail.now, `${setup.id}: Now`);
   assert.equal(JSON.stringify(nowBlock(setup, env)), JSON.stringify(detail.now), `${setup.id}: Now JSON`);
 }
+
+test('UI-42 the shared builders reproduce the slice 2 detail of before the extraction byte for byte (golden file)', () => {
+  const cases = goldenCases();
+  assert.deepEqual(cases.map((c) => c.setup.id), Object.keys(GOLDEN), 'one golden entry per setup');
+  for (const { setup, input } of cases) {
+    const env = envFor(input);
+    assert.equal(JSON.stringify(buildEvidenceSections(setup, env)), JSON.stringify(GOLDEN[setup.id].sections), `${setup.id}: sections`);
+    assert.equal(JSON.stringify(nowBlock(setup, env)), JSON.stringify(GOLDEN[setup.id].now), `${setup.id}: Now`);
+  }
+  // Two details users see that no other check pins: the primary marker and the newest-first earlier versions.
+  const zones = (id) => GOLDEN[id].sections.find((s) => s.key === 'zones');
+  assert.deepEqual(zones('fx-setup-hdfcbank-buying').items.map((z) => z.marker).filter(Boolean), ['primary level']);
+  const env = envFor(cases.at(-1).input);
+  const reported = buildEvidenceSections(cases.at(-1).setup, env).find((s) => s.key === 'reported').items[0];
+  assert.deepEqual([reported.version, reported.marker], ['Version 3', 'primary level']);
+  assert.deepEqual(reported.earlier.map((v) => v.text), ['Version 2 · Quantity 4,50,000 shares', 'Version 1 · Quantity 5,00,000 shares'], 'newest first');
+});
 
 test('UI-42 for every fixture setup the shared builders give exactly the slice 2 detail sections and Now', () => {
   const input = { asOf: FIXTURE_AS_OF, policy: FIXTURE_POLICY, registry: FIXTURE_REGISTRY };

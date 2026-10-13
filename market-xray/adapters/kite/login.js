@@ -12,11 +12,37 @@ import { exchangeRequestToken, saveSession, sessionRecord, isRequestToken } from
 
 const page = (title, text) => `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font:16px system-ui;margin:3rem">${text}</body>`;
 
+/** Sec-Fetch values of a top-level navigation, which is how the browser follows Kite's redirect. */
+const NAVIGATION = Object.freeze({ 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' });
+
+/**
+ * Whether a request may be Kite's redirect: its Host is this server on 127.0.0.1 or localhost
+ * (421 otherwise, which also defeats DNS rebinding), and any Sec-Fetch-Mode or Sec-Fetch-Dest
+ * header says top-level navigation (403 otherwise: an image, script or fetch from another
+ * page is not a login redirect).
+ * @returns {number | null} the refusal status, or null to accept
+ */
+function refusal(req, port) {
+  const host = typeof req.headers.host === 'string' ? req.headers.host.toLowerCase() : '';
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return 421;
+  for (const [name, value] of Object.entries(NAVIGATION)) {
+    if (req.headers[name] !== undefined && req.headers[name] !== value) return 403;
+  }
+  return null;
+}
+
 /**
  * Start the local callback server. `onRequestToken(token)` runs once per successful
  * redirect and returns the text to show. Resolves to { port, done, close }.
+ * Requests with a foreign Host (421) or that are not a top-level navigation (403) are
+ * refused and never end the wait. By default an unsuccessful redirect or a failed token
+ * exchange ends it at once (npm run kite:login); with keepWaiting, only a successful login
+ * or the timeout ends it, and each refused attempt is passed to onProblem (the morning job,
+ * which waits for hours and must not be cancelled by a stray request).
+ * @param {{ port: number, onRequestToken: (token: string) => Promise<string>, host?: string, timeoutMs?: number,
+ *   keepWaiting?: boolean, onProblem?: (message: string) => void }} options
  */
-export function startCallbackServer({ port, onRequestToken, host = '127.0.0.1', timeoutMs = 5 * 60 * 1000 }) {
+export function startCallbackServer({ port, onRequestToken, host = '127.0.0.1', timeoutMs = 5 * 60 * 1000, keepWaiting = false, onProblem = () => {} }) {
   let settle;
   const done = new Promise((resolveDone, rejectDone) => { settle = { resolveDone, rejectDone }; });
   done.catch(() => {});
@@ -27,17 +53,28 @@ export function startCallbackServer({ port, onRequestToken, host = '127.0.0.1', 
     clearTimeout(timer);
     if (error) settle.rejectDone(error); else settle.resolveDone(value);
   };
+  // With keepWaiting, a problem is reported and the server goes on listening for the real redirect.
+  const problem = (error) => {
+    if (keepWaiting) onProblem(error.message);
+    else finish(error);
+  };
+  const again = keepWaiting ? ' The helper is still waiting: log in again from the Kite login page.' : ' Close this tab and run the login again.';
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, `http://${host}`);
     if (req.method !== 'GET' || url.pathname !== CALLBACK_PATH) {
       res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
       return;
     }
+    const refused = refusal(req, server.address().port);
+    if (refused !== null) {
+      res.writeHead(refused, { 'Content-Type': 'text/plain' }).end(refused === 421 ? 'Misdirected request' : 'Not a login redirect');
+      return;
+    }
     const status = url.searchParams.get('status');
     const token = url.searchParams.get('request_token');
     if (status !== 'success' || !isRequestToken(token)) {
-      res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(page('Login failed', 'Kite did not return a successful login. Close this tab and run the login again.'));
-      finish(new Error(`Kite redirect without a successful login (status ${status ?? 'missing'})`));
+      res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(page('Login failed', `Kite did not return a successful login.${again}`));
+      problem(new Error(`Kite redirect without a successful login (status ${status ?? 'missing'})`));
       return;
     }
     try {
@@ -45,8 +82,8 @@ export function startCallbackServer({ port, onRequestToken, host = '127.0.0.1', 
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page('Logged in', `${text} You can close this tab.`));
       finish(null, text);
     } catch (error) {
-      res.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' }).end(page('Login failed', 'The token exchange with Kite failed. See the terminal for details.'));
-      finish(error);
+      res.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' }).end(page('Login failed', `The token exchange with Kite failed. See the terminal for details.${keepWaiting ? again : ''}`));
+      problem(error);
     }
   });
   const timer = setTimeout(() => finish(new Error(`no Kite redirect within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);

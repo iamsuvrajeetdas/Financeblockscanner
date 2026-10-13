@@ -21,7 +21,9 @@ import {
   LIVE_HOST, LIVE_PORT, SSE, HISTORY_CACHE_MS, LIVE_PAYLOAD_VERSION, createLiveServer, livePayload, cleanText, missingHistory,
 } from '../adapters/kite/live-server.js';
 import { main, parseArgs, liveConnections, historyProviderFor } from '../adapters/kite/live.js';
-import { createLiveStore } from '../adapters/kite/live-store.js';
+import { createLiveStore, BUILD } from '../adapters/kite/live-store.js';
+import { readLivePayload, buildLiveView } from '../ui/live-model.js';
+import { LIVE_COPY } from '../ui/live-copy.js';
 import { sessionFile } from '../adapters/kite/config.js';
 import { saveSession } from '../adapters/kite/session.js';
 import { writeListFiles, readListDay, sealUniverse, writeUniverseSnapshot } from '../adapters/kite/files.js';
@@ -105,7 +107,10 @@ async function withServer(options, fn) {
   }
 }
 
-/** One request with node:http (global fetch is disabled in tests). */
+/** How long one plain request may take before it fails the test instead of hanging the run. */
+const REQUEST_TIMEOUT_MS = 5000;
+
+/** One request with node:http (global fetch is disabled in tests). Fails after REQUEST_TIMEOUT_MS. */
 function get(port, path, { headers = {}, method = 'GET' } = {}) {
   return new Promise((resolve, reject) => {
     const req = request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
@@ -113,6 +118,7 @@ function get(port, path, { headers = {}, method = 'GET' } = {}) {
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, raw: Buffer.concat(chunks), body: Buffer.concat(chunks).toString('utf8') }));
     });
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error(`no complete answer to ${path} within ${REQUEST_TIMEOUT_MS} ms`)));
     req.on('error', reject);
     req.end();
   });
@@ -128,12 +134,13 @@ async function waitFor(check, ms = 2000) {
 
 /** An event-stream request that collects text until close(). */
 function openEvents(port, path) {
-  const state = { text: '', res: null, status: null };
+  const state = { text: '', res: null, status: null, ended: false };
   const req = request({ host: '127.0.0.1', port, path }, (res) => {
     state.res = res;
     state.status = res.statusCode;
     res.setEncoding('utf8');
     res.on('data', (chunk) => { state.text += chunk; });
+    res.on('end', () => { state.ended = true; });
     res.on('error', () => {});
   });
   req.on('error', () => {});
@@ -319,7 +326,7 @@ test('SERVE-4 /api/stock returns the payload with revivable records, no-store, 4
     });
     assert.deepEqual(body.universe, {
       date: DATE, stocks: 2, withQuote: 1, withBook: 1, withFutures: 1,
-      excluded: [{ kind: 'LiquiditySnapshot', code: 'tick_misaligned', field: cleanText(UNSAFE_FIELD), symbol: 'M&M' }],
+      excluded: [{ kind: 'LiquiditySnapshot', code: 'tick_misaligned', field: cleanText(UNSAFE_FIELD), symbol: 'M&M' }], excludedTotal: 1,
     });
     assert.equal(body.universe.excluded[0].field.length, 80, 'free text is capped at 80 characters');
     assert.ok(!body.universe.excluded[0].field.includes('‮'), 'and stripped of unsafe characters');
@@ -388,8 +395,13 @@ test('SERVE-5 /api/events starts with retry: 2000, sends event: stock per tick, 
       await waitFor(() => client.events().length === 1);
     }
     assert.equal(intervals.size, 8);
-    const ninth = await get(port, '/api/events?symbol=HINDALCO');
-    assert.deepEqual([ninth.status, JSON.parse(ninth.body)], [503, { error: 'too_many_clients' }]);
+    // Read only the ninth answer's status first: a stream that is wrongly opened never ends, and must fail the test, not hang it.
+    const ninth = openEvents(port, '/api/events?symbol=HINDALCO');
+    await waitFor(() => ninth.status !== null);
+    if (ninth.status !== 503) ninth.close();
+    assert.equal(ninth.status, 503);
+    await waitFor(() => ninth.ended);
+    assert.deepEqual(JSON.parse(ninth.text), { error: 'too_many_clients' });
     clients.pop().close();
     await waitFor(() => intervals.size === 7);
     const again = openEvents(port, '/api/events?symbol=HINDALCO');
@@ -566,11 +578,90 @@ test('SERVE-10 a REST-seeded live store behind the server: revivable records, th
       { kind: 'LiquiditySnapshot', code: 'tick_misaligned', field: 'bids[0].price', symbol: 'SYN&CO' },
       { kind: 'InstrumentContext', code: 'unit_contradiction', field: 'volume.value', symbol: 'SYN-AUTO' },
     ]);
-    assert.deepEqual([co.universe.stocks, co.universe.withQuote, co.universe.withBook, co.universe.withFutures], [3, 3, 2, 2]);
+    // At 17:33 every quote is older than maxQuoteAgeMs: none is a current price, though the store keeps all three.
+    assert.deepEqual([co.universe.stocks, co.universe.withQuote, co.universe.withBook, co.universe.withFutures, co.universe.excludedTotal], [3, 0, 2, 2, 2]);
+    assert.equal(store.summary().withQuote, 3);
     assert.equal(co.feed.dayStatus, 'session');
     const syna = JSON.parse((await get(port, '/api/stock?symbol=SYNA')).body);
     assert.equal(reviveRecord(syna.stock.records[1]).sessionPhase, 'closed');
     assert.deepEqual(JSON.parse((await get(port, '/api/universe')).body).symbols, ['SYN&CO', 'SYN-AUTO', 'SYNA']);
   });
   assert.ok(readFileSync(new URL('../adapters/kite/live-server.js', import.meta.url), 'utf8').includes("'127.0.0.1'"));
+});
+
+test('SERVE-11 the coverage line counts only current quotes, and every excluded record including those not listed', { skip: NEEDS_INTEGRATION }, () => {
+  const coverageOf = (plain) => buildLiveView(readLivePayload(JSON.parse(JSON.stringify(plain)))).coverage;
+  const at = (nowMs, store = fakeStore(), registry = REGISTRY) => livePayload({ store, feed: FEED, clock: { now: () => nowMs }, registry, policy: PROPOSED_POLICY });
+  // The quote's exchange time is 10:44:58; maxQuoteAgeMs is 60 s.
+  assert.equal(at(NOW).universe.withQuote, 1);
+  assert.equal(at(Date.parse('2026-10-13T10:45:58+05:30')).universe.withQuote, 1, 'exactly 60 s old is still current');
+  assert.equal(at(Date.parse('2026-10-13T10:45:59+05:30')).universe.withQuote, 0, 'a stale quote is not a current price');
+  assert.equal(coverageOf(at(Date.parse('2026-10-13T10:45:59+05:30'))).summary, '2 stocks watched · 0 with a current price · 1 excluded');
+
+  // After hours every kept quote is stale: the store keeps three, the page counts none.
+  const { universe, instruments } = liveUniverse(DATE);
+  const registry = makeSourceRegistry({ mode: 'live', connections: liveConnections(false) });
+  const store = createLiveStore({ universe, instruments, registry, clock: { now: () => AFTER_HOURS }, log: () => {} });
+  store.ingestRest({ ok: true, httpStatus: 200, receiveMs: AFTER_HOURS, data: { ...REST_AFTER_HOURS }, missing: [], kiteDateMs: null, sessionExpired: false, permissionDenied: false, message: null });
+  store.buildCycle();
+  assert.equal(store.summary().withQuote, 3);
+  const after = at(AFTER_HOURS, store, registry);
+  assert.equal(after.universe.withQuote, 0);
+  assert.equal(coverageOf(after).summary, '3 stocks watched · 0 with a current price · 2 excluded');
+
+  // The store lists at most 50 excluded records; the total reaches the page.
+  const failures = Array.from({ length: 213 }, (_, i) => ({ symbol: 'M&M', kind: 'LiquiditySnapshot', code: 'tick_misaligned', field: `bids[${i % 5}].price` }));
+  const capped = { ...fakeStore(), summary: () => ({ date: DATE, stocks: 2, withQuote: 1, withBook: 1, withFutures: 1, excluded: failures.slice(0, 50), excludedTotal: 213 }) };
+  const plain = at(NOW, capped);
+  assert.deepEqual([plain.universe.excluded.length, plain.universe.excludedTotal], [50, 213]);
+  const coverage = coverageOf(plain);
+  assert.equal(coverage.summary, '2 stocks watched · 1 with a current price · 213 excluded');
+  assert.equal(coverage.lines.at(-1), '193 more not listed');
+});
+
+test('SERVE-12 with --no-stream, a session Kite ends early stops the polling and the page says the session expired', { skip: NEEDS_INTEGRATION }, async () => {
+  const env = cliEnv();
+  writeSession(env, new Date(EXPIRES).toISOString());
+  const { SpyWebSocket, made } = spyWebSocket();
+  const fetches = [];
+  const answer = fakeKiteFetch(fetches);
+  let ended = false;
+  const fetchImpl = async (url, init) => {
+    if (!ended) return answer(url, init);
+    fetches.push({ url, init });
+    return { ok: false, status: 403, headers: new Headers(), json: async () => ({ status: 'error', error_type: 'TokenException', message: 'Incorrect api_key or access_token.' }) };
+  };
+  let now = AFTER_HOURS;
+  const intervals = [];
+  const lines = [];
+  const result = await main({
+    argv: ['--no-stream'], env, print: (line) => lines.push(line), nowMs: () => now, fetchImpl, WebSocketImpl: SpyWebSocket, ...cliFolders(),
+    listenPort: 0, setIntervalImpl: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; }, clearIntervalImpl: () => {},
+  });
+  assert.equal(result.ok, true);
+  try {
+    const read = async () => {
+      const text = (await get(result.port, '/api/stock?symbol=SYNA')).body;
+      return { feed: JSON.parse(text).feed, line: buildLiveView(readLivePayload(text)).header.feed };
+    };
+    const before = await read();
+    assert.deepEqual([before.feed.state, before.feed.restOnly, before.feed.session.expired], ['idle', true, false]);
+    assert.equal(before.line, LIVE_COPY.feed.restOnly);
+    ended = true;
+    now += BUILD.restFallbackMs + 1000;
+    const fallback = intervals.find((entry) => entry.ms === BUILD.restFallbackMs);
+    fallback.fn();
+    await waitFor(() => lines.some((line) => line.includes('REST polling stopped')));
+    const after = await read();
+    assert.deepEqual([after.feed.state, after.feed.restOnly, after.feed.session.expired], ['session_expired', true, true]);
+    assert.equal(after.line, LIVE_COPY.feed.sessionExpired, 'never "prices from periodic quote requests" once polling has stopped');
+    const requests = fetches.length;
+    now += BUILD.restFallbackMs;
+    fallback.fn();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(fetches.length, requests, 'no request after the session ended');
+  } finally {
+    await result.stop();
+  }
+  assert.equal(made.length, 0, 'no socket with --no-stream');
 });

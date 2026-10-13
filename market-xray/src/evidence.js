@@ -978,7 +978,8 @@ export function makeSetupCandidate(rawInput) {
   const asOfMs = parseInstant(out.asOf);
   for (const e of out.evidence) {
     if (e.kind === 'Unavailable') continue;
-    if (e.kind === 'Instrument' || e.kind === 'SetupCandidate') {
+    // An allow-list (decision D26): instruments, setups, history inputs and comparison values are not evidence.
+    if (!DISPLAY_KINDS.includes(e.kind)) {
       throw new ContractError({ kind, field: 'evidence', code: 'bad_enum', problem: `${e.kind} is not evidence`, got: e.kind, id,
         expected: 'evidence records', hint: 'Remove it from the evidence list.' });
     }
@@ -1155,7 +1156,7 @@ export function reviveRecord(json) {
   if (data.kind === 'SetupCandidate') {
     delete data.primaryLevel;
     const setupId = typeof data.id === 'string' ? data.id : undefined;
-    data.evidence = reviveNested(data.evidence, 'evidence', (k) => k !== 'SetupCandidate' && k !== 'Instrument', setupId);
+    data.evidence = reviveNested(data.evidence, 'evidence', (k) => DISPLAY_KINDS.includes(k), setupId);
     data.related = reviveNested(data.related, 'related', (k) => k === 'InstitutionalActivity', setupId);
   }
   return CONSTRUCTORS[data.kind](data);

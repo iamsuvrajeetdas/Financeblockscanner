@@ -151,6 +151,17 @@ export function measureOutcomes(args) {
   if (instrumentKey(matchSet.instrument) !== instrumentKey(series.instrument)) {
     throw mismatch(where, 'ctx.series', 'the series is for another stock', instrumentKey(series.instrument), instrumentKey(matchSet.instrument));
   }
+  // A revived match set declares its own criteria; they must be the rule's. The set's own
+  // checks then guarantee that a matured episode's +5 session is at or before its reference
+  // (EPIS), so no measured close falls after it.
+  const longest = def.horizons[def.horizons.length - 1];
+  const wanted = {
+    rvToleranceFactor: matchSet.cohort === 'matched' ? def.volume.toleranceFactor : null, zToleranceHundredths: def.move.zToleranceHundredths,
+    trendGate: def.trend.gate, cooldownSessions: def.episodes.cooldownSessions, maturityHorizon: longest,
+  };
+  for (const [key, value] of Object.entries(wanted)) {
+    if (matchSet.criteria[key] !== value) throw mismatch(where, `ctx.matchSet.criteria.${key}`, 'the match set was built with other criteria than its rule', matchSet.criteria[key], value);
+  }
   const S = calendar.sessions;
   const byDate = new Map(usableBars(series, asOfMs).map((b) => [b.date, b]));
   const chosen = new Set(scope === 'selected' ? matchSet.selected.flatMap((s) => s.ids) : matchSet.episodes.filter((e) => e.status === 'matured').map((e) => e.id));
@@ -160,7 +171,7 @@ export function measureOutcomes(args) {
     const i = e.sessionIndex;
     const bar = byDate.get(S[i]);
     const prev = i > 0 ? byDate.get(S[i - 1]) : undefined;
-    if (S[i] !== e.sessionDate || bar === undefined || prev === undefined || i + def.horizons[def.horizons.length - 1] >= S.length) {
+    if (S[i] !== e.sessionDate || bar === undefined || prev === undefined || i + longest >= S.length) {
       throw mismatch(where, 'ctx.matchSet', 'an episode has no bar, previous bar or later sessions in this series', e.sessionDate, 'the series the match set came from');
     }
     const horizons = def.horizons.map((h) => {

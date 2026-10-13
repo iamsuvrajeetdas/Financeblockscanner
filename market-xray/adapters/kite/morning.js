@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Morning Kite login for a scheduled job. At 07:45 IST on weekdays launchd runs this
 // script: if today's Kite session is missing it starts the login helper (waiting until
-// 11:00 IST), opens the Kite login page in the browser, shows a Mac notification and
-// sends an iMessage to the user's own phone. After the user logs in on this Mac, it saves
-// the session and refreshes the instrument lists (and the universe, when built). The
-// login itself is always done by the user; this script never sees a password or TOTP,
-// and never prints the API secret, the access token or the login link.
-//   node adapters/kite/morning.js            the scheduled run
+// 11:00 IST, or 30 minutes for a late run), opens the Kite login page in the browser,
+// shows a Mac notification and sends an iMessage to the user's own phone. Only a
+// successful login or the deadline ends the wait; a stray or failed request to the helper
+// is logged and the helper keeps listening. After the user logs in on this Mac, it saves
+// the session and, from 09:00 IST (the earliest a list without Last-Modified can be dated,
+// MASTER.md), refreshes the instrument lists and the universe. The login itself is always
+// done by the user; this script never sees a password or TOTP, and never prints the API
+// secret, the access token or the login link.
+//   npm run kite:morning                     the scheduled run (node adapters/kite/morning.js)
 //   node adapters/kite/morning.js --setup    save the iMessage address and send a test
 //   node adapters/kite/morning.js --install  install the 07:45 weekday launchd job
 //   node adapters/kite/morning.js --uninstall
@@ -19,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, requireSecret, loginUrl, sessionFile, configDir, parseEnv } from './config.js';
 import { exchangeRequestToken, saveSession, sessionRecord, loadSession } from './session.js';
 import { startCallbackServer } from './login.js';
+import { FALLBACK_READY_IST } from './master.js';
 
 export const JOB_LABEL = 'in.marketxray.kite-morning';
 export const SCHEDULE = Object.freeze({ hour: 7, minute: 45, weekdays: Object.freeze([1, 2, 3, 4, 5]) });
@@ -27,13 +31,14 @@ export const DEADLINE_IST = Object.freeze({ hour: 11, minute: 0 });
 export const MIN_WAIT_MS = 30 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
+/** Reminder texts. The three that name the login deadline take it as HH:MM IST (loginDeadline). */
 export const MESSAGES = Object.freeze({
   title: 'Market X-Ray',
-  waiting: 'Kite login is waiting on your Mac. The login page is open in your browser; log in there by 11:00.',
-  phoneWaiting: 'Market X-Ray: Kite login is waiting on your Mac. Log in on the Mac (the page is open in the browser) by 11:00 IST.',
+  waiting: (deadline) => `Kite login is waiting on your Mac. The login page is open in your browser; log in there by ${deadline} IST.`,
+  phoneWaiting: (deadline) => `Market X-Ray: Kite login is waiting on your Mac. Log in on the Mac (the page is open in the browser) by ${deadline} IST.`,
   done: 'Kite login done. Morning refresh finished.',
   refreshFailed: 'Kite login done, but the morning refresh had a problem. See ~/Library/Logs/market-xray.',
-  timeout: 'Kite login was not completed by 11:00. Run npm run kite:login when you are at the Mac.',
+  timeout: (deadline) => `Kite login was not completed by ${deadline} IST. Run npm run kite:login when you are at the Mac.`,
   busy: 'A Kite login helper is already running on port 8765.',
   test: 'Market X-Ray test: morning Kite login reminders will arrive like this at 7:45 IST on weekdays.',
 });
@@ -67,12 +72,31 @@ export function osascriptArgs(lines, values) {
   return [...lines.flatMap((line) => ['-e', line]), ...values];
 }
 
-/** Milliseconds to wait for the login: until DEADLINE_IST today, and at least MIN_WAIT_MS. */
-export function waitMsUntilDeadline(nowMs, deadline = DEADLINE_IST) {
+/** Milliseconds from nowMs to an IST clock time on the same IST date (negative once it has passed). */
+function msUntilIst(nowMs, time) {
   const istNow = nowMs + IST_OFFSET_MS;
   const istMidnight = istNow - (istNow % 86400000);
-  const deadlineMs = istMidnight + (deadline.hour * 60 + deadline.minute) * 60000 - IST_OFFSET_MS;
-  return Math.max(MIN_WAIT_MS, deadlineMs - nowMs);
+  return istMidnight + (time.hour * 60 + time.minute) * 60000 - IST_OFFSET_MS - nowMs;
+}
+
+/** Milliseconds to wait for the login: until DEADLINE_IST today, and at least MIN_WAIT_MS. */
+export function waitMsUntilDeadline(nowMs, deadline = DEADLINE_IST) {
+  return Math.max(MIN_WAIT_MS, msUntilIst(nowMs, deadline));
+}
+
+/** The login wait of a run started at nowMs, and its end as HH:MM IST for the reminder texts. */
+export function loginDeadline(nowMs) {
+  const waitMs = waitMsUntilDeadline(nowMs);
+  return { waitMs, text: new Date(nowMs + waitMs + IST_OFFSET_MS).toISOString().slice(11, 16) };
+}
+
+/**
+ * Milliseconds until the day's instrument lists can be dated without Last-Modified
+ * (FALLBACK_READY_IST, 09:00 IST), or 0 from then on. An earlier fetch is refused with
+ * snapshot_date, so the morning refresh waits for it.
+ */
+export function msUntilListsReady(nowMs) {
+  return Math.max(0, msUntilIst(nowMs, FALLBACK_READY_IST));
 }
 
 /** The IST calendar date of an instant, YYYY-MM-DD. */
@@ -171,6 +195,11 @@ async function phoneNotify(env, text) {
 }
 
 async function refresh(repoDir) {
+  const waitMs = msUntilListsReady(Date.now());
+  if (waitMs > 0) {
+    log(`waiting until ${String(FALLBACK_READY_IST.hour).padStart(2, '0')}:${String(FALLBACK_READY_IST.minute).padStart(2, '0')} IST to refresh the instrument lists (an earlier list cannot be dated); keep this window open`);
+    await new Promise((resolveWait) => { setTimeout(resolveWait, waitMs); });
+  }
   const steps = [['instruments', ['adapters/kite/instruments.js']]];
   if (existsSync(join(repoDir, 'adapters/kite/build-universe.js'))) steps.push(['universe', ['adapters/kite/build-universe.js']]);
   let ok = true;
@@ -195,11 +224,15 @@ async function scheduledRun({ env = process.env } = {}) {
   }
   const config = loadConfig(env);
   const secret = requireSecret(config);
+  const deadline = loginDeadline(now);
   let server;
   try {
     server = await startCallbackServer({
       port: config.port,
-      timeoutMs: waitMsUntilDeadline(now),
+      timeoutMs: deadline.waitMs,
+      // Hours of waiting must not be cancelled by a stray request: only a login or the deadline ends it.
+      keepWaiting: true,
+      onProblem: (message) => log(`login attempt not accepted, still waiting: ${message}`),
       onRequestToken: async (requestToken) => {
         const result = await exchangeRequestToken({ apiKey: config.apiKey, apiSecret: secret, requestToken });
         const record = sessionRecord(result, Date.now());
@@ -213,15 +246,15 @@ async function scheduledRun({ env = process.env } = {}) {
     return;
   }
   await run('open', [loginUrl(config.apiKey)]);
-  await macNotify(MESSAGES.waiting);
-  const phone = await phoneNotify(env, MESSAGES.phoneWaiting);
+  await macNotify(MESSAGES.waiting(deadline.text));
+  const phone = await phoneNotify(env, MESSAGES.phoneWaiting(deadline.text));
   log(`waiting for the Kite login; phone message ${phone.ok ? 'sent' : `not sent (exit ${phone.code}: ${(phone.stderr || phone.stdout).trim().slice(0, 200)})`}`);
   try {
     const text = await server.done;
     log(text);
   } catch (error) {
     log(`login not completed: ${error.message}`);
-    await macNotify(MESSAGES.timeout);
+    await macNotify(MESSAGES.timeout(deadline.text));
     return;
   }
   const ok = await refresh(repoDir);

@@ -10,9 +10,10 @@ A read-only scanner for Indian stocks (NSE) that shows exact price levels and ke
 |---|---|
 | Evidence contract and typed core (slice 1) | Built and tested on synthetic data |
 | Source feasibility probe (slice 1b) | Documentation research done; loading real rows waits on downloads and decisions ([PROBE_1B.md](market-xray/PROBE_1B.md)) |
-| Kite Connect tooling | Login, session, account check and instrument-list download built; the Kite app is the free Personal type, so no market data yet |
-| Price-first UI (slice 2) | Built on synthetic demo setups in `market-xray/ui/`; 230 tests pass in three time zones with slices 1 and 2. The old FIELD v3 prototype stays in `orderflow-ui/` as a reference |
-| History engine, real adapters, scan (slices 3–5) | Specified, not built |
+| Kite Connect tooling | Login, session, account check, instrument lists, the daily 213-stock F&O universe, a morning login job, daily-bar fetch and the live lookup built. The Kite app is the Connect type with historical data (paid until 12 Nov 2026). Login and the instrument-list download have run for real; the universe, daily-bar, history and live commands have run only against fakes in tests (a read-only market-hours check on 13 Oct ran the WebSocket parser on the live feed from a scratch script) |
+| Price-first UI (slice 2) | Built on synthetic demo setups in `market-xray/ui/`. The old FIELD v3 prototype stays in `orderflow-ui/` as a reference |
+| Instrument master, private storage, same-stock history and live lookup (slices 3 and 4) | Built on branch `wip/slices-3-4` and tested on synthetic inputs: 498 tests pass, 0 skipped, in each of three time zones. Not yet run on real data ([STATUS.md](market-xray/STATUS.md)) |
+| Qualification gates, ranking and the full-universe scan (slice 5) | Specified, not built |
 
 No real market data has been loaded, no historical outcomes have been calculated, and nothing has been purchased, deployed or traded.
 
@@ -27,7 +28,7 @@ npm run demo
 npm run ui
 ```
 
-`npm test` runs every test under UTC, New York and St John's time. `npm run demo` prints each synthetic fixture as it would read on screen. `npm run ui` serves the slice 2 screen at `http://127.0.0.1:4174/ui/` (stop it with Ctrl-C); it does not load from `file://`.
+`npm test` runs every test under UTC, New York and St John's time. `npm run demo` prints each synthetic fixture as it would read on screen. `npm run ui` serves the slice 2 screen at `http://127.0.0.1:4174/ui/` (stop it with Ctrl-C); it does not load from `file://`. The commands that use real data (`kite:instruments`, `kite:universe`, `kite:morning`, `storage:*`, `bars:fetch`, `history`, `live`) are listed in [market-xray/README.md](market-xray/README.md).
 
 To look at the old prototype, serve `orderflow-ui/` over HTTP (ES modules do not load from `file://`) and open the page, for example:
 
@@ -58,7 +59,7 @@ Kite tokens expire at 06:00 IST every day, so log in each morning. Quotes, depth
 | [HANDOFF.md](HANDOFF.md) | Handover for the next session: state, decisions pending, next steps, rules |
 | `market-xray/` | The product code: evidence core (`src/`), tests, probe loader (`probe/`), Kite tooling (`adapters/kite/`) |
 | `market-xray/STATUS.md`, `SPEC.md`, `DATA_CONTRACT.md` | What exists; rules and public API; records, sources and claims |
-| `market-xray/PROBE_1B.md`, `TODOS.md`, `PLAN_SLICE1.md`, `PLAN_SLICE2.md` | Source findings; deferred work by slice; the reviewed plans |
+| `market-xray/PROBE_1B.md`, `TODOS.md`, `PLAN_SLICE1.md` to `PLAN_SLICE4.md`, `MASTER.md`, `STORAGE.md` | Source findings; deferred work by slice; the reviewed plans |
 | `market-xray/ui/` | The slice 2 screen: view model, renderer, page, fonts, `VERIFICATION.md` and screenshots |
 | `orderflow-ui/` | The FIELD v3 prototype and `DESIGN.md`, the target UI spec |
 | `CLAUDE_BUILD_HANDOFF.md`, `MARKET_XRAY_*.md`, `ORDERFLOW_KNOWLEDGE_BASE.md` | The original product handoff, fundamentals, review and knowledge base |

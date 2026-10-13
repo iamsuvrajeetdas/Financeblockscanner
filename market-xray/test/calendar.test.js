@@ -68,7 +68,9 @@ test('CAL-3 a 0.2× session in 20 or more series is a confirmed short session; o
   const sessions = sessionsOf(30, { end: '2026-03-31' });
   const shortDay = sessions[25];
   const rows = () => quiet(sessions, { base: 1000 }).map((r) => (r.date === shortDay ? { ...r, volume: 200 } : r));
-  const symbols = Array.from({ length: SHORT_SESSION_MIN_SERIES }, (_, i) => `SYM${i}`);
+  // The plan's number, written out: the fixture must not follow whatever the constant says.
+  assert.equal(SHORT_SESSION_MIN_SERIES, 20);
+  const symbols = Array.from({ length: 20 }, (_, i) => `SYM${i}`);
   const universe = symbols.map((symbol) => seriesFrom({ symbol, rows: rows() }));
   const asOf = finalAfter('2026-03-31');
   const confirmed = buildSessionCalendar(universe, { asOf, definition: TEST_DEF });
@@ -77,8 +79,11 @@ test('CAL-3 a 0.2× session in 20 or more series is a confirmed short session; o
   const inUniverse = buildPriceVolumeEvents({ series: universe[0], calendar: confirmed, definition: TEST_DEF, asOf });
   assert.deepEqual(inUniverse[25].features, { status: 'unavailable', reasonCode: 'short_session' });
 
-  const fewer = buildSessionCalendar(universe.slice(0, SHORT_SESSION_MIN_SERIES - 1), { asOf, definition: TEST_DEF });
+  const fewer = buildSessionCalendar(universe.slice(0, 19), { asOf, definition: TEST_DEF });
   assert.deepEqual(fewer.shortSessions, [{ date: shortDay, suspected: true }], '19 series only suspect it');
+  assert.equal(confirmedShortIndexes(fewer).size, 0);
+  const two = buildSessionCalendar(universe.slice(0, 2), { asOf, definition: TEST_DEF });
+  assert.deepEqual(two.shortSessions, [{ date: shortDay, suspected: true }], 'two series only suspect it');
   const single = buildSessionCalendar([universe[0]], { asOf, definition: TEST_DEF });
   assert.equal(single.basis, 'single_series');
   assert.deepEqual(single.shortSessions, [{ date: shortDay, suspected: true }]);

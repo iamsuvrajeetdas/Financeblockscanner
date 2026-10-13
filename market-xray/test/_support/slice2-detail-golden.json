@@ -1,0 +1,889 @@
+{
+  "fx-setup-hindalco-buying": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "status": "Demo data",
+        "line": "Visible · as of 10:44:50",
+        "orderCounts": true,
+        "sides": [
+          {
+            "side": "ask",
+            "title": "Sell orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹691.00",
+                "quantity": "7,100 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹690.50",
+                "quantity": "3,300 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹690.00",
+                "quantity": "9,000 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹689.90",
+                "quantity": "4,200 shares",
+                "orders": "5 orders",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹689.85",
+                "quantity": "1,800 shares",
+                "orders": "2 orders",
+                "primary": false,
+                "marker": ""
+              }
+            ]
+          },
+          {
+            "side": "bid",
+            "title": "Buy orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹689.75",
+                "quantity": "2,400 shares",
+                "orders": "3 orders",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹689.70",
+                "quantity": "5,000 shares",
+                "orders": "7 orders",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹689.50",
+                "quantity": "3,100 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹688.00",
+                "quantity": "6,200 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹686.40",
+                "quantity": "24,000 shares",
+                "orders": "11 orders",
+                "primary": true,
+                "marker": "primary level"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "items": [
+          {
+            "label": "Chart zone",
+            "price": "₹684.00–₹686.40",
+            "line": "Estimated · zone-rule-0 (proposed) · confirmed 09:45:00",
+            "status": "Demo data",
+            "primary": false,
+            "marker": ""
+          }
+        ]
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "items": [
+          {
+            "label": "Reported buy",
+            "price": "₹686.4375 weighted average",
+            "quantity": "Quantity 12,00,000 shares",
+            "line": "Reported · Example Growth Fund (synthetic) · 07 Oct 2026 · published same day",
+            "status": "Demo data · Historical · 07 Oct 2026",
+            "version": "Version 1",
+            "link": {
+              "href": null,
+              "text": "Source (synthetic example link, not opened): https://example.org/synthetic/bulk-deals/2026-10-07",
+              "open": false
+            },
+            "earlier": [],
+            "primary": false,
+            "marker": ""
+          }
+        ]
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "items": [
+          {
+            "label": "Traded volume",
+            "line": "Exact trades · 08 Oct 2026 09:15–15:30",
+            "status": "Demo data · Historical · 08 Oct 2026 09:15–15:30",
+            "covered": "Covered 23,00,000 of 23,00,000 shares",
+            "allocation": null,
+            "corrections": "Corrections · none (synthetic)",
+            "bins": [
+              {
+                "range": "₹688.00–₹690.00",
+                "quantity": "6,50,000 shares",
+                "share": 52.4
+              },
+              {
+                "range": "₹686.00–₹688.00",
+                "quantity": "12,40,000 shares",
+                "share": 100
+              },
+              {
+                "range": "₹684.00–₹686.00",
+                "quantity": "4,10,000 shares",
+                "share": 33.1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "items": [
+          {
+            "label": "Volume",
+            "line": "2.8× usual · median of 20 prior sessions at 90 min · as of 10:45:00",
+            "status": "Demo data"
+          }
+        ]
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "items": [
+          {
+            "label": "Futures context",
+            "line": "HINDALCO 28 Oct 2026 FUT · volume 4,210 contracts · OI 18,940 contracts · as of 08 Oct 15:30:00",
+            "status": "Demo data"
+          }
+        ]
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹689.80",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  },
+  "fx-setup-tatasteel-selling": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "status": "Demo data · Stale · as of 10:40:00",
+        "line": "Visible · as of 10:40:00",
+        "orderCounts": true,
+        "sides": [
+          {
+            "side": "ask",
+            "title": "Sell orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹161.40",
+                "quantity": "52,000 shares",
+                "orders": "14 orders",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹159.25",
+                "quantity": "9,000 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              }
+            ]
+          },
+          {
+            "side": "bid",
+            "title": "Buy orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹159.15",
+                "quantity": "12,000 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹159.10",
+                "quantity": "8,000 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "items": [
+          {
+            "label": "Chart zone",
+            "price": "₹161.40–₹162.10",
+            "line": "Estimated · zone-rule-0 (proposed) · confirmed 09:45:00",
+            "status": "Demo data",
+            "primary": false,
+            "marker": ""
+          }
+        ]
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "items": [
+          {
+            "label": "Reported sell",
+            "price": "₹161.70",
+            "quantity": "Quantity 30,00,000 shares",
+            "line": "Reported · Example Pension Trust (synthetic) · institutional per Example classification list (synthetic) · 08 Oct 2026 · published same day",
+            "status": "Demo data · Historical · 08 Oct 2026",
+            "version": "Version 1",
+            "link": {
+              "href": null,
+              "text": "Source (synthetic example link, not opened): https://example.org/synthetic/block-deals/2026-10-08",
+              "open": false
+            },
+            "earlier": [],
+            "primary": true,
+            "marker": "primary level"
+          }
+        ]
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "items": [
+          {
+            "label": "Traded volume",
+            "line": "Estimated from 1-minute bars · 08 Oct 2026 09:15–15:30",
+            "status": "Demo data · Historical · 08 Oct 2026 09:15–15:30",
+            "covered": "Covered 84,00,000 of 84,00,000 shares",
+            "allocation": "Allocation · bar volume spread evenly across the bar range, largest remainder",
+            "corrections": "Corrections · none (synthetic)",
+            "bins": [
+              {
+                "range": "₹161.00–₹162.50",
+                "quantity": "11,00,000 shares",
+                "share": 26.2
+              },
+              {
+                "range": "₹159.50–₹161.00",
+                "quantity": "42,00,000 shares",
+                "share": 100
+              },
+              {
+                "range": "₹158.00–₹159.50",
+                "quantity": "31,00,000 shares",
+                "share": 73.8
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "items": [
+          {
+            "label": "Volume",
+            "line": "2.1× usual · median of 20 prior full sessions · as of 07 Oct 15:30:00",
+            "status": "Demo data · Stale · as of 07 Oct 15:30:00"
+          }
+        ]
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "missing": "Futures context unavailable · no contract in source",
+        "status": "Demo data"
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹159.20",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  },
+  "fx-setup-hdfcbank-buying": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "missing": "Visible orders · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "items": [
+          {
+            "label": "Chart zone",
+            "price": "₹1,687.50–₹1,690.00",
+            "line": "Estimated · zone-rule-0 (proposed) · confirmed 09:45:00",
+            "status": "Demo data",
+            "primary": true,
+            "marker": "primary level"
+          }
+        ]
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "items": [
+          {
+            "label": "Reported buy",
+            "price": "₹1,689.95 weighted average",
+            "quantity": "Quantity 4,50,000 shares",
+            "line": "Reported · Example Value Fund (synthetic) · 06 Oct 2026 · published 2 days later",
+            "status": "Demo data · Historical · 06 Oct 2026",
+            "version": "Version 2",
+            "link": {
+              "href": null,
+              "text": "Source (synthetic example link, not opened): https://example.org/synthetic/bulk-deals/2026-10-08",
+              "open": false
+            },
+            "earlier": [
+              {
+                "text": "Version 1 · Quantity 5,00,000 shares",
+                "status": "Demo data · Superseded by version 2"
+              }
+            ],
+            "primary": false,
+            "marker": ""
+          }
+        ]
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "missing": "Traded volume · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "missing": "Volume · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "missing": "Futures context · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹1,694.20",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  },
+  "fx-setup-itc-buying": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "missing": "Visible orders unavailable · no depth for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "items": [
+          {
+            "label": "Chart zone",
+            "price": "₹479.30–₹481.00",
+            "line": "Estimated · zone-rule-0 (proposed) · confirmed 09:45:00",
+            "status": "Demo data",
+            "primary": true,
+            "marker": "primary level"
+          }
+        ]
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "missing": "No matching institutional report available",
+        "status": "Demo data"
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "missing": "Traded volume · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "missing": "Volume · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "missing": "Futures context · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹482.40",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  },
+  "fx-setup-jswsteel-buying": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "status": "Demo data",
+        "line": "Visible · as of 10:44:57",
+        "orderCounts": true,
+        "sides": [
+          {
+            "side": "ask",
+            "title": "No visible sell orders",
+            "line": "Visible · as of 10:44:57",
+            "state": "",
+            "rows": []
+          },
+          {
+            "side": "bid",
+            "title": "Buy orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹1,034.50",
+                "quantity": "88,000 shares",
+                "orders": "40 orders",
+                "primary": true,
+                "marker": "primary level"
+              },
+              {
+                "price": "₹1,034.45",
+                "quantity": "1,200 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "missing": "Chart zone · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "missing": "Reported activity · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "missing": "Traded volume · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "missing": "Volume · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "missing": "Futures context · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹1,034.50",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  },
+  "fx-setup-infy-selling": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "status": "Demo data · Partial coverage · sell side 3/5 levels",
+        "line": "Visible · as of 10:44:55",
+        "orderCounts": true,
+        "sides": [
+          {
+            "side": "ask",
+            "title": "Sell orders",
+            "line": "",
+            "state": "Partial coverage · 3/5 levels",
+            "rows": [
+              {
+                "price": "₹1,887.00",
+                "quantity": "9,800 shares",
+                "orders": "6 orders",
+                "primary": true,
+                "marker": "primary level"
+              },
+              {
+                "price": "₹1,880.00",
+                "quantity": "1,200 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹1,879.25",
+                "quantity": "400 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              }
+            ]
+          },
+          {
+            "side": "bid",
+            "title": "Buy orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹1,879.15",
+                "quantity": "600 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹1,879.10",
+                "quantity": "900 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹1,879.00",
+                "quantity": "1,500 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹1,878.50",
+                "quantity": "700 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹1,878.00",
+                "quantity": "2,200 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "items": [
+          {
+            "label": "Chart zone",
+            "price": "₹1,887.00–₹1,891.00",
+            "line": "Estimated · zone-rule-0 (proposed) · confirmed 09:45:00",
+            "status": "Demo data",
+            "primary": false,
+            "marker": ""
+          }
+        ]
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "items": [
+          {
+            "label": "Reported transaction",
+            "price": "₹1,882.10 trade or weighted average",
+            "quantity": "Quantity 4,00,000 shares",
+            "line": "Reported · Example Holdings Ltd (synthetic) · 08 Oct 2026 · published same day",
+            "status": "Demo data · Historical · 08 Oct 2026",
+            "version": "Version 1",
+            "link": {
+              "href": null,
+              "text": "Source (synthetic example link, not opened): https://example.org/synthetic/bulk-deals/2026-10-08",
+              "open": false
+            },
+            "earlier": [],
+            "primary": false,
+            "marker": ""
+          }
+        ]
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "items": [
+          {
+            "label": "Traded volume",
+            "line": "Exact trades · 08 Oct 2026 09:15–15:30",
+            "status": "Demo data · Partial coverage · 11,40,000/14,50,000 shares",
+            "covered": "Covered 11,40,000 of 14,50,000 shares",
+            "allocation": null,
+            "corrections": "Corrections · two intervals missing from the trade file (synthetic)",
+            "bins": [
+              {
+                "range": "₹1,880.00–₹1,885.00",
+                "quantity": "5,40,000 shares",
+                "share": 90
+              },
+              {
+                "range": "₹1,875.00–₹1,880.00",
+                "quantity": "6,00,000 shares",
+                "share": 100
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "items": [
+          {
+            "label": "Volume",
+            "line": "Volume unavailable · baseline missing",
+            "status": "Demo data · Unavailable · baseline missing"
+          }
+        ]
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "missing": "Futures context · Unavailable · not loaded for this stock",
+        "status": "Demo data"
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹1,879.20",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  },
+  "setup-observed": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "status": "Live",
+        "line": "Visible · as of 10:44:50",
+        "orderCounts": true,
+        "sides": [
+          {
+            "side": "ask",
+            "title": "Sell orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹690.00",
+                "quantity": "9,000 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹689.85",
+                "quantity": "1,800 shares",
+                "orders": "not given",
+                "primary": false,
+                "marker": ""
+              }
+            ]
+          },
+          {
+            "side": "bid",
+            "title": "Buy orders",
+            "line": "",
+            "state": "",
+            "rows": [
+              {
+                "price": "₹689.75",
+                "quantity": "2,400 shares",
+                "orders": "3 orders",
+                "primary": false,
+                "marker": ""
+              },
+              {
+                "price": "₹686.40",
+                "quantity": "24,000 shares",
+                "orders": "not given",
+                "primary": true,
+                "marker": "primary level"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "missing": "Chart zone · Unavailable · source not connected",
+        "status": null
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "missing": "Institutional reports unavailable · source not connected",
+        "status": null
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "missing": "Traded volume · Unavailable · source not connected",
+        "status": null
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "items": [
+          {
+            "label": "Volume",
+            "line": "2.8× usual · median of 20 prior sessions at 90 min · as of 10:45:00",
+            "status": "As of 10:45:00"
+          }
+        ]
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "missing": "Futures context unavailable · source not connected",
+        "status": null
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹689.80",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  },
+  "setup-three-versions": {
+    "sections": [
+      {
+        "key": "orders",
+        "title": "Visible orders",
+        "missing": "Visible orders · Unavailable · not loaded for this stock",
+        "status": null
+      },
+      {
+        "key": "zones",
+        "title": "Chart zone",
+        "missing": "Chart zone · Unavailable · source not connected",
+        "status": null
+      },
+      {
+        "key": "reported",
+        "title": "Reported activity",
+        "items": [
+          {
+            "label": "Reported buy",
+            "price": "₹686.4375 weighted average",
+            "quantity": "Quantity 4,00,000 shares",
+            "line": "Reported · Example Growth Fund (synthetic) · 07 Oct 2026 · published 2 days later",
+            "status": "Historical · 07 Oct 2026",
+            "version": "Version 3",
+            "link": {
+              "href": "https://example.org/synthetic/bulk/2026-10-07",
+              "text": "Source",
+              "open": true
+            },
+            "earlier": [
+              {
+                "text": "Version 2 · Quantity 4,50,000 shares",
+                "status": "Superseded by version 3"
+              },
+              {
+                "text": "Version 1 · Quantity 5,00,000 shares",
+                "status": "Superseded by version 3"
+              }
+            ],
+            "primary": true,
+            "marker": "primary level"
+          }
+        ]
+      },
+      {
+        "key": "traded",
+        "title": "Traded volume",
+        "missing": "Traded volume · Unavailable · source not connected",
+        "status": null
+      },
+      {
+        "key": "volume",
+        "title": "Volume",
+        "missing": "Volume · Unavailable · source not connected",
+        "status": null
+      },
+      {
+        "key": "futures",
+        "title": "Futures context",
+        "missing": "Futures context unavailable · source not connected",
+        "status": null
+      }
+    ],
+    "now": {
+      "label": "Now",
+      "price": "₹689.80",
+      "time": "as of 10:44:58",
+      "state": ""
+    }
+  }
+}

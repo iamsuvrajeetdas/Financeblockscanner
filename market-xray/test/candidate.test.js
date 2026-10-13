@@ -11,6 +11,7 @@ import {
   AS_OF, T, stock, otherStock, zoneInput, snapshotInput, reportInput, quoteInput, futuresInput, volumeInput, instrumentInput, shares, without,
 } from './_support/builders.js';
 import { expectCode } from './_support/date-guard.js';
+import { FIXTURE_HISTORY, FIXTURE_COMPARISON, FIXTURE_HISTORY_CALENDAR, FIXTURE_HISTORY_SERIES } from '../src/history-fixtures.js';
 
 const zone = () => makeChartZone(zoneInput());
 const setup = (over = {}) => ({
@@ -168,4 +169,21 @@ test('CAND-16 a getter cannot switch the primary side after the direction check'
   const s = makeSetupCandidate(setup({ evidence: [makeLiquiditySnapshot(snapshotInput())], primary }));
   assert.equal(s.primary.selector.side, 'bid');
   assert.equal(formatLevel(s.primaryLevel), '₹689.75');
+});
+
+test('CAND-17 only display kinds are evidence: history inputs and comparison values are refused with bad_enum, never a TypeError', () => {
+  const result = FIXTURE_HISTORY.HINDALCO;
+  const notEvidence = {
+    ComparisonResult: result, ComparisonDefinition: FIXTURE_COMPARISON, SessionCalendar: FIXTURE_HISTORY_CALENDAR, DailyBarSeries: FIXTURE_HISTORY_SERIES.HINDALCO,
+    PriceVolumeEvent: result.reference, EventOutcome: result.outcomes[0],
+  };
+  for (const [name, value] of Object.entries(notEvidence)) {
+    expectCode(assert, () => makeSetupCandidate(setup({ evidence: [zone(), value] })), 'bad_enum', name);
+  }
+  // At the JSON boundary a nested non-evidence kind is refused by its position, before any constructor runs.
+  const plain = JSON.parse(JSON.stringify(recordToInput(makeSetupCandidate(setup()))));
+  for (const [name, value] of [['ComparisonDefinition', FIXTURE_COMPARISON], ['ComparisonResult', result]]) {
+    assert.throws(() => reviveRecord({ ...plain, evidence: [...plain.evidence, JSON.parse(JSON.stringify(value))] }),
+      (error) => error.code === 'bad_enum' && error.kind === 'SetupCandidate' && error.field === `evidence[${plain.evidence.length}]`, `a plain ${name}`);
+  }
 });

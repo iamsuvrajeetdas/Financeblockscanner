@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROPOSED_POLICY, parseDate, istDate } from '../../src/index.js';
+import { PROPOSED_POLICY, parseDate, istDate, evidenceState } from '../../src/index.js';
 import { formatIstInstant } from '../../src/time.js';
 import { isUnsafeChar } from '../../src/errors.js';
 
@@ -108,24 +108,45 @@ function observedConnections(registry) {
 const toJson = (value) => JSON.parse(JSON.stringify(value));
 
 /**
+ * The number of watched stocks whose Quote is current at asOf under the payload's policy:
+ * the same judgement the page makes for Now, so a stale or after-hours quote is not counted
+ * as a current price. The store's own withQuote counts every kept quote, fresh or not.
+ */
+function currentQuoteCount(store, asOf, policy) {
+  let count = 0;
+  for (const symbol of store.symbols()) {
+    const found = store.stock(symbol);
+    const quote = found === null ? undefined : found.records.find((record) => record.kind === 'Quote');
+    if (quote !== undefined && evidenceState(quote, { asOf, policy }).state === 'current') count += 1;
+  }
+  return count;
+}
+
+/**
  * One payload of the lookup, as plain JSON: { v, asOf, registry, policy, feed, universe, stock }.
  * Free text is capped at 80 characters without unsafe characters; records are sent as
  * their JSON and rebuilt by the page with reviveRecord. Never holds a key or a token.
+ * universe.withQuote counts stocks whose Quote is current at asOf; universe.excludedTotal
+ * counts every excluded record, of which excluded lists at most 50.
  * @param {{ store: object, feed: object, clock: { now: () => number }, symbol?: string | null, history?: object,
  *   registry: object, policy: object }} args store is a live store (createLiveStore) or the same interface
  */
 export function livePayload({ store, feed, clock, symbol = null, history, registry, policy }) {
   const nowMs = clock.now();
   const summary = store.summary();
+  const asOf = formatIstInstant(nowMs);
+  const sentPolicy = Object.fromEntries(POLICY_KEYS.filter((key) => policy[key] !== undefined).map((key) => [key, policy[key]]));
+  const excluded = summary.excluded.map((entry) => checkJson(entry, true));
   const payload = {
     v: LIVE_PAYLOAD_VERSION,
-    asOf: formatIstInstant(nowMs),
+    asOf,
     registry: { mode: 'live', connections: observedConnections(registry) },
-    policy: Object.fromEntries(POLICY_KEYS.filter((key) => policy[key] !== undefined).map((key) => [key, policy[key]])),
+    policy: sentPolicy,
     feed: feedJson(feed, nowMs, store.dayStatus()),
     universe: {
-      date: summary.date, stocks: summary.stocks, withQuote: summary.withQuote, withBook: summary.withBook, withFutures: summary.withFutures,
-      excluded: summary.excluded.map((entry) => checkJson(entry, true)),
+      date: summary.date, stocks: summary.stocks, withQuote: currentQuoteCount(store, asOf, sentPolicy), withBook: summary.withBook, withFutures: summary.withFutures,
+      // The store lists at most 50 excluded records; the page shows the full count and how many are not listed.
+      excluded, excludedTotal: Number.isSafeInteger(summary.excludedTotal) && summary.excludedTotal >= excluded.length ? summary.excludedTotal : excluded.length,
     },
     stock: null,
   };
