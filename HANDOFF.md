@@ -14,7 +14,8 @@ Read in order:
 3. market-xray/STATUS.md and market-xray/SPEC.md (rules §1, §12 onwards)
 4. orderflow-ui/DESIGN.md before any UI work
 
-Then run /autoplan on the call-ledger task, starting from CALL_LEDGER_SPEC.md (review it, do not restart).
+Then run /autoplan on slice 5 plus the call ledger together (decisions in TASK.md: slice 5 first, ledger as a
+front-page tab), starting from CALL_LEDGER_SPEC.md (review it, do not restart).
 
 Preserve: stocks first; futures as context; exact price levels and volume; executed volume, visible orders,
 chart estimates and reported activity kept separate; last 5/10 same-stock episodes after 1, 3 and 5 trading days;

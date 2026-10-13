@@ -22,6 +22,12 @@ Run `/autoplan` on this task, starting from the existing draft `market-xray/CALL
 
 **Conflict resolution.** If updating the teardown block conflicts with keeping the new feature live, keep the feature live and make the minimal necessary change to the teardown block.
 
+## User decisions (13 Oct 2026, 20:45 IST)
+
+1. **Call source: build slice 5 first, then the ledger.** Slice 5 (declared qualification gates, transparent ranking, full-universe scan of the 213-stock universe, up to five buying and five selling setups a day) comes first; the ledger then seals each day's qualified setups as that day's calls. No interim stopgap rule.
+2. **Scope change approved, and the ledger is a tab on the main screen.** Calls, correct/incorrect, per-call profit or loss and cumulative return "if every call were followed" appear as their own tab on the front page beside the buying/selling lists (not a hidden report). Default taken: a private, forward-only paper record (calls sealed before outcomes, settled after 08:00 IST next day on final bars, shown before and after estimated costs, never back-filled, not shared with others); the user did not choose between this and an editable history, so confirm it at the start.
+3. **Timing: next session**, starting with /autoplan on this task and slice 5 together.
+
 ## Facts for the next session (checked 13 Oct 2026, 20:30 IST)
 
 - **Draft already exists:** `market-xray/CALL_LEDGER_SPEC.md` (388 lines; written by another session at about 20:02–20:06 on 13 Oct, unreviewed; committed to main inside d6f8f51). It defines CallPolicy, DailyCall, CallPosition, EquitySnapshot, migration `002_call_ledger`, correctness rules, per-call and cumulative return, the daily process, a HINDALCO example, pseudocode, UI integration and non-goals. Review it, do not restart.
