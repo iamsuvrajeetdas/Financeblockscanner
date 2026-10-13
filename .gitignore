@@ -16,3 +16,7 @@ downloads/
 
 # Local tool settings
 .claude/
+
+# macOS and iCloud duplicate copies ("name 2.js"); never product files
+* [0-9].*
+* [0-9]
