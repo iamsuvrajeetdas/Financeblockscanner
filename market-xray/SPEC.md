@@ -60,7 +60,7 @@ Further rules:
 
 ## 2. Public API
 
-Everything below is exported from `src/index.js`. Context arguments are one object, `ctx`; unknown `ctx` keys throw `unknown_ctx_key`. Fixtures live in `src/fixtures.js` and are not exported.
+Everything below is exported from `src/index.js`. Context arguments are one object, `ctx`; unknown `ctx` keys throw `unknown_ctx_key`. Fixtures live in `src/fixtures.js` and `src/history-fixtures.js` and are not exported. Session calendars (`SessionCalendar`), match features (`MatchFeatures`), outcome summaries (`OutcomeSummary`) and comparison results (`ComparisonResult`) are registered, deep-frozen values but not record kinds: `reviveRecord` refuses them, and a `ComparisonResult` crossing a JSON boundary is rebuilt with `reviveComparisonResult`.
 
 | Module | Function | Signature | Returns | Throws |
 |---|---|---|---|---|
@@ -149,7 +149,7 @@ Everything below is exported from `src/index.js`. Context arguments are one obje
 | session | `sessionPhaseAt` | `sessionPhaseAt({segment, casEligible}, ms, dayStatus)` | `{phase, model}`: `closed` on a closed day, `unknown` on an unknown day or a weekend session, else the window containing `ms` or `closed` | as `sessionWindows`, `bad_timestamp` |
 | session | `classifyDay` | `classifyDay({date, tradedCount, watchedCount, closedDates?})` | `session` when at least half the watched stocks traded on the date; a listed closed date or a quiet weekend is `closed`; a quiet weekday is `unknown` | `bad_date`, `bad_quantity`, `bad_type`, `missing_field`, `unknown_field` |
 | bars | `makeDailyBarSeries` | `makeDailyBarSeries(input)` | DailyBarSeries of 1–2,600 final bars | REC codes, `bar_invalid`, `time_order`, `bad_quantity`, `availability_before_event`, `tick_misaligned` (as-traded bars only) |
-| bars | `decimalFromFloat` | `decimalFromFloat(value, {maxScale?})` | the shortest round-trip decimal text of a positive float, at most `maxScale` decimals (default 2), never rounded | `float_price` |
+| bars | `decimalFromFloat` | `decimalFromFloat(value, {maxScale?})` | the shortest round-trip decimal text of a positive float, at most `maxScale` decimals (default 2; at most `MAX_BAR_SCALE`), never rounded | `float_price`; `bad_enum` for a `maxScale` outside 0–8 |
 | bars | `barRowsFingerprint` | `barRowsFingerprint(rows)` | 16 hex characters over `date,open,high,low,close,volume` lines, prices at their own scale | `bad_price`, `bad_type` |
 | bars | `barSeriesFingerprint` | `barSeriesFingerprint(series)` | the same fingerprint over a series' bars | `unvalidated_record`, `bad_enum` |
 | bars | `barFinalAt` | `barFinalAt(date)` | epoch milliseconds of 08:00 IST on the next calendar day | `bad_date` |
@@ -175,7 +175,7 @@ Everything below is exported from `src/index.js`. Context arguments are one obje
 | comparison | `compareHistory` | `compareHistory({series, calendar, definition, asOf, policy, referenceDate?})` | a registered `ComparisonResult` with `status` `ok` or `unavailable` (reason in `COMPARISON_REASON_CODES`); not a display kind | `time_order` (before the freeze, or a reference not final at `asOf`), `series_mismatch`, `ctx_required` |
 | comparison | `countComparable` | `countComparable({series, calendar, definition, asOf, policy, referenceDate?, windowYears?})` | matched and baseline counts and the search window; never outcomes, so allowed before the freeze | as `compareHistory`, without the freeze check |
 | comparison | `comparisonUnavailable` | `comparisonUnavailable({instrument, definition, asOf, reasonCode, provenance, sourceId, referenceDate?})` | an unavailable ComparisonResult | `bad_enum`, REC codes |
-| comparison | `historyCacheKey` | `historyCacheKey({instrument, referenceDate, ruleVersion, seriesFingerprint, calendarFingerprint})` | `hist:<instrumentKey>:<date>:<rule>:<seriesFp>:<calFp>:hist-engine-1` | `bad_type` |
+| comparison | `historyCacheKey` | `historyCacheKey({instrument, referenceDate, ruleVersion, seriesFingerprint, calendarFingerprint})` | `hist:<instrumentKey>:<date>:<rule>:<seriesFp>:<calFp>:hist-engine-1`; a null `referenceDate` is written `-` | `missing_field`, `unknown_field`, `bad_type`, `bad_date`, `unsafe_text` |
 | comparison | `reviveComparisonResult` | `reviveComparisonResult(jsonOrPlain)` | a new registered ComparisonResult; nested records are rebuilt and the cache key and summaries recomputed | REC codes, `series_mismatch` |
 | comparison | `HISTORY_ENGINE_VERSION` | constant | `'hist-engine-1'` | — |
 | comparison-display | `comparisonView` | `comparisonView(result, {asOf, policy})` | a deep-frozen view of plain strings for the Past comparisons panel (status, reference, searched and found lines, Last 5 and Last 10 tables, baseline, pending, examples, rules, caveat) | `unvalidated_record`, `time_order`, `ctx_required` |
@@ -370,6 +370,7 @@ These rules come from the source documentation read in PROBE_1B.md and from the 
 - **Futures units (Kite).** Declared `shares`; a value that is not a whole number of lots is refused.
 - **Session phase.** Set by adapters at the book's exchange time.
 - **Day candles.** A same-evening candle is not final; the close is checked the next day.
+- **Stored price text.** Bar fingerprints hash prices at their own scale (`882.5` and `882.50` differ), so a store must return the price text exactly as `decimalFromFloat` produced it; the Supabase `price_text` domain and the local JSON store both do. A store that padded prices on read-back would fail every fingerprint check (`bars_refused`).
 
 ## 12. Slice 2 screen
 
@@ -521,6 +522,12 @@ Constants of `PROPOSED_COMPARISON` (rule `hist-daily-1`, status proposed, frozen
 | `selection` | Last 5 and Last 10, most recent matured first |
 | `searchWindow` | 2 calendar years before the reference; 75 extra calendar days fetched for the warm-up |
 | `baseline` | the volume condition removed, from the oldest Last 10 episode, at least 20 matured episodes |
+
+Computation rules (the full list is in PLAN_SLICE3.md, Computation):
+
+- **Sessions and gaps.** A date is traded by a series when the series has a final bar on it, or lists it in `excluded` (close differs, missing in source) and a bar dated that day would be final at `asOf`. Excluded dates decide sessions only and never become bars. A stock with no bar on a session has a gap: its next bar is never shifted into the gap, and that next session has no previous close (`prior_close_missing`). So a 12 Oct candle that differs from the exchange close reads `bars_refused` for 12 Oct and `prior_close_missing` for 13 Oct, never a two-day move read as one day.
+- **Empty search window.** When no session lies between the window start and the reference, the window keeps its start, ends the day before the reference and holds 0 sessions; every count is 0 and the panel reads `No comparable episodes in the search window`.
+- **Bar limits.** A bar's volume is at most `MAX_BAR_VOLUME` (10^13 shares), so every volume ratio stays a safe integer; more is `bad_quantity`.
 
 Screen layout of the Past comparisons section, the same in the demo detail and the live lookup:
 

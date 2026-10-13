@@ -4,7 +4,7 @@ Updated 2026-10-13. Contract version `2`.
 
 ## In one paragraph
 
-Slices 1 and 2 (evidence core and demo screen) are as before. A parallel build of eight packages, integrated on 13 Oct 2026, added the dated Kite instrument master and the daily F&O-stock universe, private storage (local files or Supabase) with the daily-bar and history jobs, the slice 3 same-stock history engine, and the slice 4 read-only live lookup. Every part passes its tests on synthetic inputs, and the master and universe code was also checked read-only against the real 12 Oct instrument lists on disk. **None of the new commands has yet run against Kite, Supabase or a market session**: no daily bar has been fetched, nothing has been stored, no real comparison has been computed and no live book has been shown. Those checks are listed under Next step.
+Slices 1 and 2 (evidence core and demo screen) are as before. A parallel build of eight packages, integrated on 13 Oct 2026, added the dated Kite instrument master and the daily F&O-stock universe, private storage (local files or Supabase) with the daily-bar and history jobs, the slice 3 same-stock history engine, and the slice 4 read-only live lookup. Every part passes its tests on synthetic inputs. Beyond the tests, the master and universe code was checked read-only against the real 12 Oct instrument lists on disk, and on 13 Oct in market hours the lead ran the WebSocket parser and record mappers on Kite's live feed (slice 4 below). **None of the new npm commands has yet run against Kite or Supabase**: no daily bar has been fetched, nothing has been stored, no real comparison has been computed, and `npm run live` with its page has not been opened on real data. Those checks are listed under Next step.
 
 **Nothing on the demo screen (`npm run ui`) is real.** Its Past comparisons come from synthetic demo history. Real history and live data can appear only in the live lookup (`npm run live`, `ui/live.html`), and only after the user steps below.
 
@@ -13,7 +13,7 @@ Slices 1 and 2 (evidence core and demo screen) are as before. A parallel build o
 The handoff requires one real instrument and one authentic reported institutional record. Still missing:
 
 - a real disclosure row loaded as an `observed` `InstitutionalActivity` (needs the manual NSE downloads);
-- a real depth snapshot loaded as an `observed` `LiquiditySnapshot` (the live adapter exists; it has not yet loaded a real book);
+- a real depth snapshot loaded as an `observed` `LiquiditySnapshot` through the product's own path: the lead's 13 Oct scratch check built such records from Kite's feed (slice 4 below), but `npm run live` has not yet shown one;
 - a participant-classification source (none chosen, so the institutional label stays rare).
 
 ## Instrument master and universe
@@ -34,7 +34,7 @@ Built (STORAGE.md, SPEC.md §14, rules STORE, SECRET, FETCH and JOB):
 - `npm run storage:ack`, `storage:check`, `storage:purge` and `secret:set`. A region other than `ap-south-1`, or an unknown one, is a warning, never a refusal (amendment A1).
 - `npm run bars:fetch`: final Kite day candles only (kept from 08:00 IST the next day), exact decimals, the latest close checked against Kite's `/quote/ohlc` previous close (`matches`, `differs` or `unchecked`), restatement checks, incremental and resumable. `npm run history`: comparisons from stored bars, cached per stock and rule.
 
-Verified only by tests: the Supabase path runs against an in-process fake PostgREST, the Kite path against fake responses, and the prompts against a fake terminal. No request has reached Supabase or Kite, no acknowledgement has been recorded, and no store folder exists yet.
+Verified only by tests: the Supabase path runs against an in-process fake PostgREST, the Kite path against fake responses, and the prompts against a fake terminal. The storage code has made no request to Supabase or Kite, no acknowledgement has been recorded, and no store folder exists yet. Separately, on 12 Oct the lead checked that the saved secret key reaches the project's REST API; the migration has not been run.
 
 ## Implemented in slice 3
 
@@ -51,7 +51,9 @@ The read-only live lookup (PLAN_SLICE4.md, SPEC.md §16, rules SESS, TICK, LIVE,
 
 - Session phases by date and instrument class, with the day's status taken from observed trading (no holiday file); books carry their phase, and the statuses are `Live` (continuous only), `Live · <phase>`, `As of <time>` when the day is unknown, and `Market closed · as of <time>` after hours. A crossed book is refused outside an auction phase (`crossed_book`).
 - A strict WebSocket binary parser, record mappers for WebSocket and REST quotes, futures context from REST NFO quotes every 60 s, an in-memory live store, one read-only WebSocket with capped backoff, and a 127.0.0.1:4175 server for `ui/live.html`, which shares its section builders with the demo detail (`ui/sections.js`).
-- Verified only by tests, with synthetic packets and a fake WebSocket on 127.0.0.1. Not yet run against Kite: the REST mapping of 426 keys, the stream, the page in a browser, and anything in market hours.
+- Tested with synthetic packets and a fake WebSocket on 127.0.0.1.
+- Real-data check (13 Oct, market hours, read-only, run by the lead with a scratch script, reported in `../NEXT_SESSION.md`): `adapters/kite/ticker.js` and `live-map.js` on Kite's live WebSocket for 8 stocks parsed and mapped 447 of 447 full-depth packets, with 0 refused and 0 crossed books, and the quotes and books built as observed records that read `Live`. That script used its own socket and a hand-built tick schedule; the phase was set but not yet stored on the record (it ran before integration).
+- Not yet run against Kite: `npm run live` itself (the REST mapping of 426 keys, `stream.js`, the live store and server), the page in a browser, futures quotes, and the rest of the market-hours checklist.
 
 ## Implemented in slice 2
 
@@ -78,6 +80,10 @@ What it already does that neither of those does: the detail puts the Now price, 
 - Synthetic fixtures for every DESIGN.md §9 state this slice owns, plus setup candidates.
 - SPEC.md, DATA_CONTRACT.md and drift, portability and demo tests.
 
+## Also in the repository
+
+The morning Kite login reminder (`adapters/kite/morning.js`, tests KITE-40 to KITE-46), added by the lead outside the eight packages: on weekdays at 07:45 IST it opens the Kite login in a Terminal window with a Mac notification and an iMessage. It has no npm script yet (`../NEXT_SESSION.md`).
+
 ## Proposed, not implemented
 
 Qualification gates, ranking and the full-universe scan (slice 5); sector context. Freshness ages in `PROPOSED_POLICY`, the history rule's thresholds and the session-phase timings are proposed and unvalidated. See SPEC.md §9.
@@ -99,19 +105,19 @@ See the DATA_CONTRACT.md sources table.
 npm test
 ```
 
-| Pass | Time zone | Tests | Result |
+| Pass | Time zone | Tests | Result (13 Oct 2026) |
 |---|---|---|---|
-| 1 | UTC | TESTS_UTC | PASS_UTC |
-| 2 | America/New_York | TESTS_NY | PASS_NY |
-| 3 | America/St_Johns | TESTS_NF | PASS_NF |
+| 1 | UTC | 487 | 487 pass, 0 fail, 0 skipped |
+| 2 | America/New_York | 487 | 487 pass, 0 fail, 0 skipped |
+| 3 | America/St_Johns | 487 | 487 pass, 0 fail, 0 skipped |
 
-Every feature-detected skip in the package tests is active after integration (`# skipped 0` in each pass). The full run takes about DURATION seconds per time zone. Tests make no network call: Kite and Supabase are faked in-process, and the only sockets are test servers on 127.0.0.1 with ephemeral ports, closed afterwards. `npm test` does not type-check; `jsconfig.json` gives editor hints only. Browser checks are in `ui/VERIFICATION.md`; the slice 3 panel and the slice 4 page have not yet had a browser pass.
+Every feature-detected skip in the package tests is active after integration (`# skipped 0` in each pass). Run on 13 Oct 2026 with Node 22.22.0; each pass took 20–55 seconds on this Mac. Tests make no network call: Kite and Supabase are faked in-process, and the only sockets are test servers bound to 127.0.0.1 and closed afterwards (the Kite login callback, the live server and a fake Kite WebSocket). `npm test` does not type-check; `jsconfig.json` gives editor hints only. Browser checks are in `ui/VERIFICATION.md`; the slice 3 panel and the slice 4 page have not yet had a browser pass.
 
 ## Review
 
 An adversarial review checked slice 1 through five lenses (honesty of wording, time and hindsight, plan conformance, input hardening, document accuracy); its findings, a second round and a mutation check are all applied. Slice 2 had a plan review and a code review (12 reproduced defects, all fixed, `ui/VERIFICATION.md`).
 
-The 12–13 Oct build was planned from four designs and two rounds of critics (decisions D01–D46, recorded in the plans), then built as eight packages. Each package was verified by an independent adversarial pass with edge-case scripts, and its fixes re-checked. The low-severity findings that remain open are listed in TODOS.md under "Open findings from the build".
+The 12–13 Oct build was planned from four designs and two rounds of critics (decisions D01–D46 and lead amendments A1–A8 in `plans/slices-3-4/COMMON.md`, one brief per package beside it), then built as eight packages. Each package was verified by an independent adversarial pass with edge-case scripts, and its fixes re-checked. The low-severity findings that remain open are listed in TODOS.md under "Open findings from the build".
 
 ## Next step
 

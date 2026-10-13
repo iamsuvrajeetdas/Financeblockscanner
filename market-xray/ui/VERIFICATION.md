@@ -1,4 +1,4 @@
-# Slice 2 screen — verification
+# Slice 2 screen, history panel and live lookup — verification
 
 Run 12 October 2026 against `npm run ui` (Python 3.9 `http.server` on 127.0.0.1:4174) in Chrome: the Claude desktop browser pane and headless Chrome over the DevTools protocol. Synthetic fixtures only, at `FIXTURE_AS_OF` (09 Oct 2026 10:45:00 IST). These checks cover this screen; they say nothing about market data, which is not connected.
 
@@ -51,3 +51,32 @@ An adversarial review of the built code found 12 defects, each reproduced with a
 ## Screenshots
 
 In `screenshots/`, taken at 1× by headless Chrome: `desktop-1440.png`, `tablet-768.png`, `phone-390.png`, `phone-390-text-200.png`, `detail-1440-hindalco.png`, `detail-390-tatasteel.png`.
+
+## Slice 3 history panel
+
+The detail's Past comparisons section (`ui/history-render.js`, from `comparisonView`) on the synthetic demo history. Automated: UI-39 to UI-41 (`test/ui-history.test.js`) and UI-53 to UI-56 (`test/history-wiring.test.js`) render every panel state on the fake document: the HINDALCO full panel, TATASTEEL with 3 episodes, HDFCBANK partial with an insufficient baseline, ITC with none comparable, JSWSTEEL unavailable and INFY not loaded, with `textContent` only and no `Live`.
+
+Browser checks, **not yet run** (no server was started during the build):
+
+| Check | Result |
+|---|---|
+| Widths 360 and 1440 px: tables fit, no horizontal scroll | not run |
+| 200% text at 390 px | not run |
+| Keyboard: the `Dated examples and matching rules` disclosure opens and closes with Enter and Space | not run |
+| Console empty after opening each demo detail | not run |
+| No network requests beyond the page's own files | not run |
+
+## Slice 4 live lookup
+
+`ui/live.html` against `npm run live` on 127.0.0.1:4175. Automated: UI-42 to UI-52 (`test/ui-sections.test.js`, `test/ui-live.test.js`) and SERVE-1 to SERVE-10 cover the payload revival, statuses by phase, exclusions, the CSP, the stale hint and the server's Host, Origin and Sec-Fetch-Site checks, with a fake DOM and a test server on an ephemeral 127.0.0.1 port.
+
+Browser checks, **not yet run** (they need the Kite session and `npm run live`):
+
+| Check | Result |
+|---|---|
+| CSP: no violations; `connect-src 'self'` only | not run |
+| Network: same-origin requests only (DevTools) | not run |
+| The `Not updated since <time>` hint appears 3 s after the feed stops | not run |
+| Keyboard search: type a ticker, Enter shows the stock; an unwatched ticker says so | not run |
+| Statuses after hours (`Market closed · as of …` or `Stale`) and in market hours (`Live`, `Live · <phase>`) | not run |
+

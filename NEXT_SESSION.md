@@ -1,6 +1,6 @@
 # Next session — start here (written 13 Oct 2026, 14:20 IST)
 
-Branch `wip/slices-3-4` holds a snapshot taken while the integration step was still running. `main` is the last fully tested state (slice 2). Do not merge the branch until `npm test` passes in all three time zones with 0 skipped.
+Branch `wip/slices-3-4`: the seven packages are integrated and `npm test` passes (487 tests, 0 failures, 0 skipped in UTC, New York and St John's, 13 Oct 16:15 IST). A cross-cutting review (integration, honesty, security, Kite, history, storage, tests) with skeptic confirmation was started at 16:15; check its result before merging. `main` is still the slice 2 state.
 
 ## Built
 - On `main`: slice 1 evidence core, slice 1b source research and probe, Kite tooling, slice 2 price-first screen (demo data).
@@ -13,8 +13,8 @@ Branch `wip/slices-3-4` holds a snapshot taken while the integration step was st
   LIVECORE (session phases, WebSocket parser, live record mapping), LIVERUN (stream, live store, 127.0.0.1 server), LIVEUI (live lookup page, shared sections).
 
 ## Not finished
-1. INTEGRATE: apply the shared edits SE-1 onwards, bump the contract to version 2, wire ui/, update the docs, reach `npm test` with 0 failures and 0 skipped in all three time zones. Plan: market-xray/plans/slices-3-4/PKG-INTEGRATE.md and SHARED_EDITS.md; context and decisions in COMMON.md (lead amendments A1–A8 override the plan). The integrator may have partly applied edits in this snapshot: check `git diff main` first.
-2. Cross-cutting review (honesty, security, Kite, history, storage, tests), skeptic confirmation, fixes.
+1. Integration: done (contract version 2, shared edits applied, 487 tests pass). Its independent verification runs inside the review below.
+2. Cross-cutting review with skeptic confirmation and fixes: started 13 Oct 16:15 IST. If it did not finish, rerun the same seven dimensions against market-xray/plans/slices-3-4/ (COMMON.md, PKG-*.md, SHARED_EDITS.md), then merge the branch into main once npm test is clean.
 3. Add npm scripts for the morning job (kite:morning) after integration; fold bars:fetch and history into its refresh.
 4. Real checks: npm run storage:check and bars:fetch/history against Supabase; npm run live during market hours; the 08:00 IST next-day close check on daily bars.
 5. Not started: slice 5 (qualification gates, ranking, full-universe scan, sector context, background monitoring), real bulk/block deals (needs NSE files), price chart, options. Considered: Upstox Analytics Token as a no-daily-login data source.
