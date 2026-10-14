@@ -2,6 +2,7 @@
 ## Implementation plan
 # Market X-Ray — Slice 5 scan and the daily paper call ledger
 
+**Launch scope (14 Oct 2026, evening):** `../NEXT_SESSION.md` cuts this plan to a launchable version: one table, the ledger computed on read, no retries, locks or board server. Where the two disagree, NEXT_SESSION.md wins. This file stays the reference for the rules (§3.1-3.2, §3.7, §4-5, §7).
 **Status:** design specification, not implemented. Revised on 14 October 2026 by the /autoplan review from the unreviewed draft of 13 October (commit d6f8f51). The draft was reviewed, not restarted. All 39 of its conflicts and their resolutions are listed in `plans/call-ledger/DRAFT_CONFLICTS.md`.
 **Decision source:** the approved design doc `../docs/designs/slice5-call-ledger.md` (office hours, 14 October 2026). The wireframe is `plans/call-ledger/wireframe.png`.
 **Build basis:** `market-xray@0.1.0`, SPEC contract `2`, main at c14f4f1 or later: slices 1-4 plus storage, 498 tests in three time zones. Slice 5 is not built.
@@ -3711,6 +3712,8 @@ Critical gaps: 0.
 | 131 | Eng H | H5: repeat rate per arm beside the paired difference | Mechanical | P1 | Repeats bias the paired subsets | Hidden |
 | 132 | Eng H | H6: safeguards required before the first seal | Mechanical | P1 | A first seal cannot be repaired | On the cut line |
 | 133 | Eng outputs | No new TODOs; earlier deferrals are already in TODOS.md | Mechanical | P3 | Collected from all phases | — |
+| 134 | Pre-gate | Independent read-only verification before the gate (20 agents, 14 Oct); plan1 recommendation changed from approve to revise at gate_rev 2 | Mechanical | P1 | No outside voice ran in any phase; 9 distinct high defects found, 7 in write-once content (plans/call-ledger/VERIFICATION.md) | Present gate_rev 1 unchanged |
+| 135 | Gate | User answer at gate_rev 2 (14 Oct, 21:28 IST): `d1a d2a d3a d4a d5a plan1b`. Fast track: apply the VERIFICATION.md fixes directly and build to the first seal, with no eng re-review cycle. Migration 002 is applied by Claude through the Supabase connector after the user sees the SQL. The Zerodha storage request is sent. | User decision | user direction | Go live as soon as possible | plan1d full revise cycle; approve as-is |
 
 ## GSTACK REVIEW REPORT
 
@@ -3724,6 +3727,7 @@ Critical gaps: 0.
 
 - **OUTSIDE COVERAGE:** codex, ceo phase, unavailable (not installed). The native CEO subagent completed with 12 findings: 10 accepted, 2 partly accepted, 1 sent to the gate as a taste item. Codex, design phase, unavailable (not installed). The native design subagent completed with 21 findings: 19 accepted, 1 rejected (D21, the user's own vocabulary), and 1 (D7) sent to the gate as taste item TD4. Codex, dx phase, unavailable (not installed). The native DX subagent completed with 16 findings: all accepted, with F1's repair part sent to the gate as taste item TD5 and the `calls:` aliases rejected. Codex, eng phase, unavailable (not installed). The native eng subagent completed with 28 findings, all accepted, including 5 high (A1-A3, E1, S1). A native result never counts as outside coverage.
 - **VERDICT:** No review cleared: every phase has open taste items for the /autoplan gate (TD1-TD5); eng review required to clear after the gate.
+- **PRE-GATE VERIFICATION (14 Oct, second session):** an independent read-only check of this plan (nine dimension reviewers, a skeptic per dimension, a completeness critic) kept all 80 findings: 9 distinct high, about 12 medium, about 20 low. See `plans/call-ledger/VERIFICATION.md`. The gate was re-issued as gate_rev 2 recommending plan1d (revise, re-run eng, re-present).
 
 **UNRESOLVED DECISIONS:**
 - TD1: keep the user-approved flipped-sides arm (default) or drop it now that coinVol is the real control
