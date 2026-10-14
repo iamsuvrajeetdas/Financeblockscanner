@@ -421,9 +421,9 @@ test(`SERVE-6 '/' redirects to /ui/live.html`, async () => {
 });
 
 test('SERVE-7 the CLI names npm run kite:login, then kite:instruments and kite:universe, then unknown symbols, before any socket or server', async () => {
-  assert.deepEqual(parseArgs([]), { symbols: [], port: 4175, stream: true, once: false, store: null });
+  assert.deepEqual(parseArgs([]), { symbols: [], port: 4175, stream: true, once: false, store: null, tailnetHost: null });
   assert.deepEqual(parseArgs(['--symbols', 'syna, m&m,,SYNA', '--port', '5000', '--no-stream', '--once', '--store', 'local']),
-    { symbols: ['SYNA', 'M&M'], port: 5000, stream: false, once: true, store: 'local' });
+    { symbols: ['SYNA', 'M&M'], port: 5000, stream: false, once: true, store: 'local', tailnetHost: null });
   assert.throws(() => parseArgs(['--bogus']), /unknown flag --bogus\nusage: npm run live/);
   assert.throws(() => parseArgs(['--port', '80']), /--port must be a port from 1024 to 65535/);
   assert.throws(() => parseArgs(['--store', 'cloud']), /--store must be local or supabase/);
@@ -664,4 +664,25 @@ test('SERVE-12 with --no-stream, a session Kite ends early stops the polling and
     await result.stop();
   }
   assert.equal(made.length, 0, 'no socket with --no-stream');
+});
+
+test('SERVE-13 --tailnet-host adds exactly one Tailscale name and its https origin, for tailscale serve; the server still binds 127.0.0.1', async () => {
+  assert.equal(parseArgs(['--tailnet-host', ' Mac.Tail1234.TS.NET ']).tailnetHost, 'mac.tail1234.ts.net');
+  for (const bad of ['evil.com', 'ts.net', 'mac.ts.net', 'mac.ts.net.evil.com', '0.0.0.0', 'mac.tail1234.ts.net:443']) {
+    assert.throws(() => parseArgs(['--tailnet-host', bad]), /--tailnet-host must be/, bad);
+    assert.throws(() => createLiveServer({ store: fakeStore(), registry: REGISTRY, tailnetHost: bad }), TypeError, bad);
+  }
+  const name = 'mac.tail1234.ts.net';
+  const calls = await countListens(async () => {
+    await withServer({ tailnetHost: name }, async (port) => {
+      const status = async (path, headers) => (await get(port, path, { headers })).status;
+      assert.equal(await status('/api/stock?symbol=HINDALCO', { Host: name, Origin: `https://${name}`, 'Sec-Fetch-Site': 'same-origin' }), 200);
+      assert.equal(await status('/ui/live.html', { Host: name }), 200);
+      assert.equal(await status('/api/status', { Host: 'other.tail1234.ts.net' }), 421);
+      assert.equal(await status('/api/status', { Host: name, Origin: `http://${name}` }), 403, 'https only');
+      assert.equal(await status('/api/status', { Origin: `http://127.0.0.1:${port}` }), 200, 'the local address still works');
+    });
+  });
+  assert.deepEqual(calls[0].slice(0, 2), [0, '127.0.0.1']);
+  await withServer({}, async (port) => assert.equal((await get(port, '/api/status', { headers: { Host: name } })).status, 421, 'refused unless asked for'));
 });

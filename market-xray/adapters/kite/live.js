@@ -4,9 +4,10 @@
 // follows the equities on one Kite WebSocket in full mode (unless --no-stream), polls
 // the futures every 60 s, falls back to REST every 5 s while the stream is down, and
 // serves ui/live.html on 127.0.0.1. With --store, cached past comparisons are read from
-// the history store (never written). Prices and books stay in memory: nothing is saved.
-// The key, the token and the socket URL are never printed.
-//   npm run live -- [--symbols A,B] [--port N] [--no-stream] [--once] [--store local|supabase]
+// the history store (never written). With --tailnet-host, `tailscale serve` can forward
+// the page to the account holder's own devices over their tailnet. Prices and books stay
+// in memory: nothing is saved. The key, the token and the socket URL are never printed.
+//   npm run live -- [--symbols A,B] [--port N] [--no-stream] [--once] [--store local|supabase] [--tailnet-host NAME.ts.net]
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -24,9 +25,9 @@ import { universeInstruments } from './universe.js';
 import { createQuoteClient, QUOTE_LIMITS } from './rest-quote.js';
 import { createKiteStream } from './stream.js';
 import { createLiveStore, BUILD } from './live-store.js';
-import { createLiveServer, LIVE_PORT } from './live-server.js';
+import { createLiveServer, LIVE_PORT, TAILNET_NAME } from './live-server.js';
 
-const USAGE = 'usage: npm run live -- [--symbols A,B] [--port N] [--no-stream] [--once] [--store local|supabase]';
+const USAGE = 'usage: npm run live -- [--symbols A,B] [--port N] [--no-stream] [--once] [--store local|supabase] [--tailnet-host NAME.ts.net]';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** A clock difference from Kite's Date header above this is reported. */
 export const CLOCK_SKEW_REPORT_MS = 2000;
@@ -34,16 +35,16 @@ export const CLOCK_SKEW_REPORT_MS = 2000;
 /**
  * Parse the command line. Unknown flags throw with the usage line.
  * @param {string[]} argv
- * @returns {{ symbols: string[], port: number, stream: boolean, once: boolean, store: string | null }}
+ * @returns {{ symbols: string[], port: number, stream: boolean, once: boolean, store: string | null, tailnetHost: string | null }}
  */
 export function parseArgs(argv) {
-  const out = { symbols: [], port: LIVE_PORT, stream: true, once: false, store: null };
+  const out = { symbols: [], port: LIVE_PORT, stream: true, once: false, store: null, tailnetHost: null };
   const fail = (message) => new Error(`${message}\n${USAGE}`);
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === '--no-stream') { out.stream = false; continue; }
     if (flag === '--once') { out.once = true; continue; }
-    if (flag === '--symbols' || flag === '--port' || flag === '--store') {
+    if (flag === '--symbols' || flag === '--port' || flag === '--store' || flag === '--tailnet-host') {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith('--')) throw fail(`missing value for ${flag}`);
       i += 1;
@@ -53,6 +54,10 @@ export function parseArgs(argv) {
         const port = Number(value);
         if (!Number.isInteger(port) || port < 1024 || port > 65535) throw fail(`--port must be a port from 1024 to 65535 (got ${value.slice(0, 20)})`);
         out.port = port;
+      } else if (flag === '--tailnet-host') {
+        const name = value.trim().toLowerCase();
+        if (!TAILNET_NAME.test(name)) throw fail(`--tailnet-host must be this Mac's Tailscale name, such as mac.tail1234.ts.net (got ${value.slice(0, 40)})`);
+        out.tailnetHost = name;
       } else {
         if (!STORE_KINDS.includes(value)) throw fail(`--store must be ${STORE_KINDS.join(' or ')} (got ${value.slice(0, 20)})`);
         out.store = value;
@@ -283,7 +288,7 @@ export async function main({
   };
   const server = createLiveServer({
     root, store: live, feed, clock, registry, policyFor: () => ({ ...PROPOSED_POLICY }), historyProvider, port: listenPort ?? args.port,
-    secrets: [config.apiKey, accessToken], log: print,
+    tailnetHost: args.tailnetHost, secrets: [config.apiKey, accessToken], log: print,
   });
   if (!listen) return { ok: true, port: null, stop: async () => {} };
 
@@ -342,6 +347,7 @@ export async function main({
   }
   if (stream !== null) stream.start();
   print(`Open http://127.0.0.1:${port}/ui/live.html${SEP}${formatCount(watched.size)} stocks${args.store === null ? '' : `${SEP}past comparisons from the ${args.store} store`}${args.stream ? '' : `${SEP}stream off`}`);
+  if (args.tailnetHost !== null) print(`On your own devices: https://${args.tailnetHost}/ui/live.html (needs: tailscale serve --bg ${port})`);
   return { ok: true, port, stop };
 }
 

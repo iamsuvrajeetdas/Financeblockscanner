@@ -1,5 +1,7 @@
 // The local server behind ui/live.html, bound to 127.0.0.1 only. It serves whitelisted
 // files from ui/ and src/ and three same-origin JSON endpoints plus one event stream.
+// With tailnetHost it also answers that one Tailscale name and its https origin, as
+// `tailscale serve` forwards it, so the account holder's own devices reach it privately.
 // Requests with a foreign Host (421) or Origin (403), cross-site fetches of /api/* (403)
 // and any method but GET (405) are refused. Payloads carry observed records as JSON, the
 // feed and coverage state, and the stock's cached past comparison read through an
@@ -16,6 +18,8 @@ import { isUnsafeChar } from '../../src/errors.js';
 export const LIVE_HOST = '127.0.0.1';
 /** The default port. */
 export const LIVE_PORT = 4175;
+/** A Tailscale MagicDNS name, '<machine>.<tailnet>.ts.net': never a public host. */
+export const TAILNET_NAME = new RegExp('^[a-z0-9-]+([.][a-z0-9-]+)+[.]ts[.]net$');
 /** Event-stream timings and the client limit. */
 export const SSE = Object.freeze({ intervalMs: 1000, retryMs: 2000, maxClients: 8 });
 /** A stock's past comparison (and the latest final bar date) is read from the store at most once per this many milliseconds. */
@@ -175,17 +179,20 @@ function withoutSecrets(text, secrets) {
  * Create the server. Nothing listens until listen().
  * @param {{ root?: string, store: object, feed?: object, clock?: { now: () => number }, registry: object,
  *   policyFor?: (nowMs: number) => object, historyProvider?: { connected: boolean, forSymbol: (symbol: string) => Promise<object | null>,
- *   latestFinalBarDate: () => Promise<string | null> } | null, host?: string, port?: number, sse?: typeof SSE,
+ *   latestFinalBarDate: () => Promise<string | null> } | null, host?: string, port?: number, tailnetHost?: string | null, sse?: typeof SSE,
  *   setIntervalImpl?: Function, clearIntervalImpl?: Function, secrets?: string[], log?: (line: string) => void }} options
  * @returns {{ listen: () => Promise<{ port: number }>, close: () => Promise<void> }}
  */
 export function createLiveServer(options = /** @type {any} */ ({})) {
   const {
     root = ROOT, store, feed, clock = { now: () => Date.now() }, registry, policyFor = () => ({ ...PROPOSED_POLICY }), historyProvider = null,
-    host = LIVE_HOST, port = LIVE_PORT, sse = SSE, setIntervalImpl = (fn, ms) => setInterval(fn, ms), clearIntervalImpl = (id) => clearInterval(id),
-    secrets = [], log = (line) => console.error(line),
+    host = LIVE_HOST, port = LIVE_PORT, tailnetHost = null, sse = SSE, setIntervalImpl = (fn, ms) => setInterval(fn, ms),
+    clearIntervalImpl = (id) => clearInterval(id), secrets = [], log = (line) => console.error(line),
   } = options;
   if (host !== LIVE_HOST) throw new Error(`the live server binds to ${LIVE_HOST} only, never ${String(host).slice(0, 40)}`);
+  if (tailnetHost !== null && !TAILNET_NAME.test(String(tailnetHost))) {
+    throw new TypeError(`tailnetHost must be a Tailscale name such as mac.tail1234.ts.net (got ${String(tailnetHost).slice(0, 40)})`);
+  }
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new TypeError(`port must be an integer from 0 to 65535 (got ${port})`);
   if (!isObject(store) || typeof store.stock !== 'function' || typeof store.summary !== 'function' || typeof store.symbols !== 'function') {
     throw new TypeError('createLiveServer needs a live store');
@@ -305,8 +312,8 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
 
   // ---------------------------------------------------------------- routing
 
-  const allowedHosts = () => [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`];
-  const allowedOrigins = () => [`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`];
+  const allowedHosts = () => [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, ...(tailnetHost === null ? [] : [tailnetHost])];
+  const allowedOrigins = () => [`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`, ...(tailnetHost === null ? [] : [`https://${tailnetHost}`])];
 
   async function handle(req, res) {
     const rawUrl = typeof req.url === 'string' ? req.url : '';

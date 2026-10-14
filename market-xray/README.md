@@ -33,7 +33,7 @@ Each needs the Kite login of the day (`npm run kite:login`, valid until 06:00 IS
 | `npm run bars:fetch -- --store local\|supabase` | Fetch final Kite day candles for the universe into the store; `--dry-run` prints the plan. |
 | `npm run history -- --store local\|supabase --universe` | Build and cache same-stock comparisons from stored bars; `--show S` prints one panel. |
 | `npm run scan -- --store local\|supabase [--dry-run]` | Scan the latest data day for at most five buying and five selling setups and seal it once (SPEC.md §17); `--dry-run` writes nothing. |
-| `npm run live` | The read-only live lookup at `http://127.0.0.1:4175/ui/live.html`; `--once --symbols A,B` prints one snapshot; `--store` adds cached history. |
+| `npm run live` | The read-only live lookup at `http://127.0.0.1:4175/ui/live.html`; `--once --symbols A,B` prints one snapshot; `--store` adds cached history; `--tailnet-host NAME.ts.net` with `tailscale serve --bg 4175` opens it privately on your own phone (SPEC.md §16). |
 
 ## Honesty rules
 
