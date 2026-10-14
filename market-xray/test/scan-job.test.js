@@ -16,6 +16,7 @@ import { testTempDir } from './_support/no-network.js';
 
 const RUN = '00000000-0000-4000-8000-000000000001';
 const FROZEN = Object.freeze({ ...RULE_SET, frozenAt: '2026-10-01T00:00:00+05:30', constantsHash: ruleSetIdentity().constantsHash });
+const UNFROZEN = Object.freeze({ ...RULE_SET, frozenAt: null, constantsHash: null });
 const GOLDEN = {
   dataDate: '2026-10-05', sealedAt: '2026-10-06T03:22:00.000Z', ruleSetId: 'rs-0123456789ab', constantsHash: 'c'.repeat(64), universeDate: '2026-10-05',
   coverage: { members: 2, withBar: 2 },
@@ -77,6 +78,8 @@ test('SEAL-2 golden vector: the canonical text of a seal and SHA-256 of that tex
   assert.equal(sealHash(text, GOLDEN.prevHash), '1763a383f935ee3de6d664c24c9931d6ffa478f24adbb9e325c9afef4877c6c8');
   assert.match(ruleSetIdentity().ruleSetId, /^rs-[0-9a-f]{12}$/);
   assert.equal(ruleSetIdentity().ruleSetId, `rs-${ruleSetIdentity().constantsHash.slice(0, 12)}`);
+  assert.deepEqual([RULE_SET.constantsHash, ruleSetIdentity().ruleSetId], [ruleSetIdentity().constantsHash, 'rs-720102371efd'],
+    'the frozen rule set: a constant changed after the freeze breaks its pinned hash (a new rule set, never an edit)');
 });
 
 test('SEAL-3 npm run scan: a dry run prints the lists and writes nothing; an unfrozen or changed rule set seals nothing', async () => {
@@ -84,7 +87,7 @@ test('SEAL-3 npm run scan: a dry run prints the lists and writes nothing; an unf
   assert.throws(() => parseScanArgs(['--store']), (e) => e.code === 'config_invalid');
   assert.throws(() => parseScanArgs(['--date', '2026-10-12']), (e) => e.code === 'config_invalid');
   const w = await seeded();
-  const dry = await w.run(['--dry-run']);
+  const dry = await w.run(['--dry-run'], { ruleSet: UNFROZEN });
   assert.equal(dry.ok, true, w.lines.join('\n'));
   assert.deepEqual(dry.seal.buying, [{ rank: 1, symbol: 'SYNA', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886.00',
     volumeRatioHundredths: dry.seal.buying[0].volumeRatioHundredths }], 'the zone rounds to SYNA\'s 0.05 tick from the saved list');
@@ -96,15 +99,17 @@ test('SEAL-3 npm run scan: a dry run prints the lists and writes nothing; an unf
   assert.deepEqual((await w.store.status()).counts.call_seals, 0);
 
   w.lines.length = 0;
-  assert.deepEqual(await w.run([]), { ok: false, sealed: false });
+  assert.deepEqual(await w.run([], { ruleSet: UNFROZEN }), { ok: false, sealed: false });
   assert.match(w.lines[0], /^Rule set rs-[0-9a-f]{12} is not frozen: nothing is sealed\./);
+  assert.deepEqual(await w.run([], { ruleSet: { ...FROZEN, frozenAt: '2026-10-20T00:00:00+05:30' } }), { ok: false, sealed: false });
+  assert.match(w.lines.at(-1), /freezes at 2026-10-20T00:00:00\+05:30: nothing is sealed/);
   const changed = { ...FROZEN, constants: { ...FROZEN.constants, 'gates-daily-1': { ...FROZEN.constants['gates-daily-1'], capPerSide: 6 } } };
   assert.deepEqual(await w.run([], { ruleSet: changed }), { ok: false, sealed: false });
   assert.match(w.lines.at(-1), /no longer matches its pinned hash/);
   assert.equal((await w.store.status()).counts.call_seals, 0);
 
   w.lines.length = 0;
-  const unlisted = await w.run(['--dry-run'], { kiteDir: testTempDir('kite-empty-') });
+  const unlisted = await w.run(['--dry-run'], { kiteDir: testTempDir('kite-empty-'), ruleSet: UNFROZEN });
   assert.match(w.lines[0], /^Warning: no instrument list of 2026-10 in .*every zone reads tick_unknown/);
   assert.deepEqual([unlisted.seal.buying, unlisted.seal.reasons.SYNA.buying], [[], { reason: 'tick_unknown' }]);
 });

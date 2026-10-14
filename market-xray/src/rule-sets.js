@@ -41,6 +41,7 @@ export const RULE_SET = deepFreeze({
       closeAuctionIst: '15:15',
     },
   },
-  frozenAt: null,
-  constantsHash: null,
+  // Frozen on 15 Oct 2026, after the open check (openBasisAllowed true), before any replay or live seal: rs-720102371efd.
+  frozenAt: '2026-10-15T00:36:00+05:30',
+  constantsHash: '720102371efdfa7d7101bc5f4dbbb2f0213c69f5fd7824f6cecd407259cd9d8e',
 });

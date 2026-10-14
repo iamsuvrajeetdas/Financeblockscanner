@@ -56,32 +56,36 @@ Its storage, chain, verify, resettle and board-server designs (§3.3-3.6, §3.8,
 
 ## Status
 
-Updated 14 Oct 2026, late evening. The prompt above was for steps 0-7. The next session builds steps 8-11.
+Updated 15 Oct 2026, 00:40 IST. The prompt above was for steps 0-7, which are done. **The next session builds steps 8-11** (ledger, replay, Calls tab, docs), before the first exit (about 5 sessions after the first seal) and before 5 Nov.
 
-- **Where:** `~/code/Financeblockscanner`, branch `call-ledger-launch` (not pushed). `main` on GitHub (b65e526) already had the four handover docs, and `market-xray/data/` was copied. Work only in this clone.
-- **Built, steps 1-6** (513 tests pass in all three time zones):
-  - `src/rule-sets.js` (rule set unfrozen until step 7) and `src/costs.js`, listed in SPEC §9;
-  - the pure scan `src/scan.js`, with every fixture in step 2;
-  - `src/canonical.js` and the seal hash, with a golden vector;
-  - migration `002_scan_calls.sql`, `902_drop_scan_calls.sql`, and `putSeal`/`getSeals` in both stores;
+- **Where:** `~/code/Financeblockscanner`, branch `call-ledger-launch` (not pushed; ask before pushing or merging). Work only in this clone. The launchd morning job runs from this working tree, so keep the branch checked out, or the job runs other code.
+- **Built, steps 1-7** (all tests pass in the three time zones):
+  - `src/rule-sets.js` and `src/costs.js`, listed in SPEC §9;
+  - the pure scan `src/scan.js`;
+  - `src/canonical.js` and the seal hash chain;
+  - migration 002 (`call_seals`) with its 902 rollback, and `putSeal`/`getSeals` in both stores;
   - `npm run scan -- --store local|supabase [--dry-run]`;
-  - the morning chain in `adapters/kite/morning.js` (`REFRESH_STEPS`).
+  - the morning chain (`REFRESH_STEPS` in `adapters/kite/morning.js`);
+  - the freeze: `rs-720102371efd`, frozen at 2026-10-15T00:36:00+05:30, `openBasisAllowed` true after the open check on five stocks' 13 Oct opens.
 
-  SPEC.md (rules SCAN and SEAL, §17), DATA_CONTRACT.md, STORAGE.md, STATUS.md and README are updated.
-- **Not done yet:**
-  - Migration 002 is not applied: the Supabase connector cannot see project `zvxgvakamywpuqpwxjij`. Until it is applied, every store command refuses Supabase with `migration_mismatch`, so no real dry-run has run.
-  - The launchd job still runs from the Documents path.
-  - Step 7, the freeze, is still to come.
-- **Store data:** Supabase holds bars through 12 Oct (155,786 rows, 213 series) and one universe, 13 Oct. A real dry-run needs `bars:fetch` first, so that D (13 Oct) has its universe.
-- **Then: steps 8-11** (ledger, replay, Calls tab, docs), before the first exit and before 5 Nov.
+  SPEC.md (rules SCAN and SEAL, §9, §17), DATA_CONTRACT.md, STORAGE.md, STATUS.md and README are updated.
+- **Live state, 15 Oct 00:40 IST:**
+  - Migration 002 is applied, and `storage:check` passes with RLS on 8/8 tables.
+  - Supabase holds bars through 13 Oct and universes for 13 and 14 Oct.
+  - The real dry-run scanned D = 13 Oct with coverage 213/213: 2 buying and 3 selling setups.
+  - The launchd job is reinstalled from the clone with `MX_STORE=supabase`.
+  - No seal exists yet.
+- **First live seal:** the morning chain of Thu 15 Oct, after the login (by 08:45 IST), seals D = 14 Oct. If no seal shows, run `npm run scan -- --store supabase` by hand.
+- **Known limits:**
+  - Zones based in September read `tick_unknown`, because `data/kite` starts on 12 Oct; this clears by about D = 16 Oct.
+  - The replay (step 9) has no month ticks before October, so it needs a decision on ticks for past months.
+  - Loading the 213 series takes about 100 s, or twice that when the newest universe is newer than D.
+  - The Kite storage caveat (`storage:ack`) still names bars, snapshots, the run log and computed history, not seals.
 - Zerodha storage request: sent.
-- Kite access ends 12 Nov unless renewed. The renewal decision is due about 5 Nov.
-- Goal: the first live seal on the morning after the build lands. The user logs in to Kite by 08:45 IST.
-- Live lookup: http://127.0.0.1:4175/ui/live.html
 
 ## Blocker 0: build outside iCloud
 
-Done on 14 Oct, except item 4, which waits for the user's yes.
+Done on 14-15 Oct, item 4 included (the morning job was reinstalled from the clone on 15 Oct).
 
 This repo sits under `~/Documents`, which iCloud manages. iCloud sync is disabled on this Mac, and about 250 files here are evicted placeholders, including `test/_support/*.js`, `package.json`, `SPEC.md` and 480 files under `.git`. Reading them can hang. On 14 Oct, `git status`, `git diff` and `git fetch` all hung, so tests can't be trusted here either.
 

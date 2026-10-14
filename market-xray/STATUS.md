@@ -8,17 +8,24 @@ Slices 1 and 2 (evidence core and demo screen) are as before. A parallel build o
 
 **Nothing on the demo screen (`npm run ui`) is real.** Its Past comparisons come from synthetic demo history. Real history and live data can appear only in the live lookup (`npm run live`, `ui/live.html`), and only after the user steps below.
 
-## Slice 5 scan and call seals (built 14 Oct 2026; nothing sealed yet)
+## Slice 5 scan and call seals (built 14-15 Oct 2026; first live seal due the morning of 15 Oct)
 
 The launch plan is `../NEXT_SESSION.md` (SPEC.md §9 and §17, rules SCAN and SEAL):
-- the rule set `src/rule-sets.js`, still unfrozen, and the cost table `src/costs.js`;
+- the rule set `src/rule-sets.js`, frozen at 2026-10-15T00:36:00+05:30 as `rs-720102371efd`, and the cost table `src/costs.js`;
 - the pure scan `src/scan.js`, which reads every input as of the data day D;
 - canonical JSON, with seals hashed into one chain per rule set;
 - migration `002_scan_calls.sql` (`call_seals`, write-once) with `902_drop_scan_calls.sql`, and `putSeal`/`getSeals` in both stores;
 - `npm run scan -- --store local|supabase [--dry-run]`;
 - the morning chain: bars and the scan from 08:02 IST, then the lists, the universe and history from 09:00.
 
-Tested on synthetic data only. Migration 002 is not yet applied to Supabase, and the rule set is not yet frozen, so no real seal exists. The ledger, the replay and the Calls tab (steps 8-11) are not built.
+On real data, 15 Oct 2026, 00:30 IST:
+- Migration 002 is applied to Supabase; `storage:check` passes with RLS on 8/8 tables.
+- `bars:fetch` stored the 13 Oct bars of all 213 stocks.
+- `npm run scan -- --store supabase --dry-run` scanned D = 13 Oct with coverage 213/213 and found 2 buying and 3 selling setups.
+- The launchd morning job now runs from `~/code/Financeblockscanner` with `MX_STORE=supabase`.
+- No seal exists yet. Zones based in September read `tick_unknown` until D's 10-session window is all in October (about D = 16 Oct), because `data/kite` begins on 12 Oct.
+
+The ledger, the replay and the Calls tab (steps 8-11) are not built.
 
 ## Milestone 1: open
 

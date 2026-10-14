@@ -353,9 +353,9 @@ Proposed for slice 5, unvalidated: eligibility needs a valid zone when one is us
 
 Implemented in slice 3 with proposed constants (rule `hist-daily-1`, frozen 2026-10-13T00:00:00+05:30, PLAN_SLICE3.md). Thresholds were chosen from session and episode counts before any outcome was computed. History never changes eligibility or rank.
 
-### Rule set and costs (slice 5, proposed until the freeze)
+### Rule set and costs (slice 5)
 
-The scan and the paper calls use one rule set, `RULE_SET` in `src/rule-sets.js` (CALL_LEDGER_SPEC.md §3.7, without `minSealDays`). Its id is `rs-` plus the first 12 hex characters of SHA-256 of `canonicalJson(RULE_SET.constants)`. `frozenAt` and `constantsHash` are set once, at the freeze before the first live seal; a change after that is a new rule set. M2 is the sum of the two middle values of the 20 baseline sessions, twice the median, so no gate ever halves or rounds. Costs (`COSTS` in `src/costs.js`) are separate: they apply on read, are never sealed, and every rate is unverified until checked against the exchange circulars and the user's contract note. A rate `n/d` is charged as `divRoundHalfAway(turnoverPaise × n, d)`.
+The scan and the paper calls use one rule set, `RULE_SET` in `src/rule-sets.js` (CALL_LEDGER_SPEC.md §3.7, without `minSealDays`). Its id is `rs-` plus the first 12 hex characters of SHA-256 of `canonicalJson(RULE_SET.constants)`. It was frozen at 2026-10-15T00:36:00+05:30 as `rs-720102371efd`, after the open check and before any replay or live seal. A change after the freeze is a new rule set, never an edit. The values below are still proposed: they were set before any outcome was seen, and they are unvalidated. M2 is the sum of the two middle values of the 20 baseline sessions, twice the median, so no gate ever halves or rounds. Costs (`COSTS` in `src/costs.js`) are separate: they apply on read, are never sealed, and every rate is unverified until checked against the exchange circulars and the user's contract note. A rate `n/d` is charged as `divRoundHalfAway(turnoverPaise × n, d)`.
 
 | Rule | Constant | Value | Meaning |
 |---|---|---|---|
