@@ -75,6 +75,10 @@ Updated 15 Oct 2026, 00:40 IST. The prompt above was for steps 0-7, which are do
   - The real dry-run scanned D = 13 Oct with coverage 213/213: 2 buying and 3 selling setups.
   - The launchd job is reinstalled from the clone with `MX_STORE=supabase`.
   - No seal exists yet.
+  - The demo screen is public at https://market-xray-demo.netlify.app (Netlify site `market-xray-demo`, team `iamsuvrajeetdas`), with synthetic data only.
+    - It is a static copy of `ui/` (the demo files) and `src/`, plus `_redirects` (`/ /ui/ 302`), deployed by hand with `netlify deploy --dir <copy> --site market-xray-demo --no-build --prod`.
+    - Never put Kite-derived data there: Kite's terms bar public display.
+    - Real data is only the live lookup, `npm run live -- --store supabase` after the 09:00 refresh, at http://127.0.0.1:4175/ui/live.html. On the phone it comes through Tailscale (`--tailnet-host`).
 - **First live seal:** the morning chain of Thu 15 Oct, after the login (by 08:45 IST), seals D = 14 Oct. If no seal shows, run `npm run scan -- --store supabase` by hand.
 - **Known limits:**
   - Zones based in September read `tick_unknown`, because `data/kite` starts on 12 Oct; this clears by about D = 16 Oct.
