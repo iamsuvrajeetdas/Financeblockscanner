@@ -110,9 +110,9 @@ export function codeFor(status, pgCode) {
 const HINTS = Object.freeze({
   auth_rejected: 'Check SUPABASE_SECRET_KEY in ~/.config/market-xray/supabase.env, or rotate it with npm run secret:set -- supabase.',
   schema_not_exposed: 'Add market_xray in Supabase Integrations > Data API > Settings > Exposed schemas, then retry.',
-  table_missing: 'Apply storage/migrations/001_init.sql in the Supabase SQL editor (see STORAGE.md).',
-  migration_mismatch: 'Compare the database with storage/migrations/001_init.sql; this code expects migration 001.',
-  permission_denied: 'Run the grant statements at the end of storage/migrations/001_init.sql again.',
+  table_missing: 'Apply storage/migrations/001_init.sql, then 002_scan_calls.sql, in the Supabase SQL editor (see STORAGE.md).',
+  migration_mismatch: 'Compare the database with storage/migrations/001_init.sql and 002_scan_calls.sql; this code expects migration 002.',
+  permission_denied: 'Run the grant statements of storage/migrations/001_init.sql and 002_scan_calls.sql again.',
   read_only: 'Free space with npm run storage:purge or move to a paid plan; the free plan turns read-only above 500 MB.',
   retry_exhausted: 'Try again later; the project may be paused or busy.',
   network_error: 'Check the internet connection and that the project is not paused (the free plan pauses after a week without activity).',

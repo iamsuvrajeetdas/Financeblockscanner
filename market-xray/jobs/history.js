@@ -101,45 +101,30 @@ function knownCode(error) {
   return pending ? pending[1] : null;
 }
 
-/** The freeze instant of a rule in IST words: '13 Oct 2026 00:00 IST'. */
-function freezeText(definition) {
-  const ms = parseInstant(definition.availableAt);
-  return `${formatDate(istDate(ms))} ${formatHM(ms)} IST`;
-}
-
 /**
- * Build or reuse the comparisons of the chosen stocks.
- * @param {{ argv?: string[], env?: Record<string, string | undefined>, print?: (line: string) => void, now?: () => number, store?: any }} [options]
- * @returns {Promise<{ ok: boolean, computed: number, reused: number, unavailable: number, countsOnly: boolean, runId: string | null }>}
+ * The stored universe snapshot on or before a date, checked against its seal.
+ * @returns {Promise<{ row: any, universe: any }>}
  */
-export async function main({ argv = process.argv.slice(2), env = process.env, print = console.log, now = Date.now, store: injectedStore } = {}) {
-  const args = parseHistoryArgs(argv);
-  // 1. The run's instant.
-  const asOfMs = now();
-  const asOf = new Date(asOfMs).toISOString();
-  const today = istDate(asOfMs);
-  const definition = PROPOSED_COMPARISON;
-  // 2. The store, chosen explicitly.
-  const store = injectedStore ?? await openHistoryStore({ kind: args.store, env, now, warn: print });
-  await store.ready();
-  // 3. The universe mirrored by bars:fetch.
-  const row = await store.getUniverseSnapshot({ onOrBefore: today });
+export async function storedUniverse(store, onOrBefore, area = AREA) {
+  const row = await store.getUniverseSnapshot({ onOrBefore });
   if (row === null) {
-    throw new AdapterError({ code: 'config_missing', area: AREA, problem: `no universe snapshot is stored on or before ${today}`,
+    throw new AdapterError({ code: 'config_missing', area, problem: `no universe snapshot is stored on or before ${onOrBefore}`,
       hint: 'Run npm run bars:fetch first; it mirrors the universe into the store.' });
   }
   const universe = parseUniverse(row.document);
   if (sha256Hex(canonicalUniverseJson(universe)) !== universe.contentHash) {
-    throw new AdapterError({ code: 'store_corrupt', area: AREA, problem: `the stored universe of ${universe.date} does not match its seal`,
+    throw new AdapterError({ code: 'store_corrupt', area, problem: `the stored universe of ${universe.date} does not match its seal`,
       hint: 'Run npm run bars:fetch again to mirror the sealed snapshot.' });
   }
-  const members = new Map(universe.members.map((m) => [m.symbol, m]));
-  const targets = args.universe ? universe.members.map((m) => m.symbol) : [args.symbol];
-  if (args.show !== null && !targets.includes(args.show)) targets.push(args.show);
-  for (const symbol of targets) if (!members.has(symbol)) throw usage(`${symbol} is not a member of universe-${universe.date}`);
+  return { row, universe };
+}
 
-  // 4. Every member's series; a fingerprint mismatch refuses that stock only. A stock with
-  // no stored series carries the provenance of the universe it belongs to.
+/**
+ * Every member's DailyBarSeries from the store. A fingerprint mismatch refuses that stock
+ * only (bars_refused); a stock with no stored series carries the universe's provenance.
+ * @returns {Promise<{ series: Map<string, any>, refused: Map<string, { reasonCode: string, provenance: string }>, storedSeries: number }>}
+ */
+export async function loadSeries(store, { row, universe }, asOfMs) {
   const series = new Map();
   const refused = new Map();
   let storedSeries = 0;
@@ -169,6 +154,40 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
       refused.set(member.symbol, { reasonCode: 'bars_refused', provenance: state.provenance });
     }
   }
+  return { series, refused, storedSeries };
+}
+
+/** The freeze instant of a rule in IST words: '13 Oct 2026 00:00 IST'. */
+function freezeText(definition) {
+  const ms = parseInstant(definition.availableAt);
+  return `${formatDate(istDate(ms))} ${formatHM(ms)} IST`;
+}
+
+/**
+ * Build or reuse the comparisons of the chosen stocks.
+ * @param {{ argv?: string[], env?: Record<string, string | undefined>, print?: (line: string) => void, now?: () => number, store?: any }} [options]
+ * @returns {Promise<{ ok: boolean, computed: number, reused: number, unavailable: number, countsOnly: boolean, runId: string | null }>}
+ */
+export async function main({ argv = process.argv.slice(2), env = process.env, print = console.log, now = Date.now, store: injectedStore } = {}) {
+  const args = parseHistoryArgs(argv);
+  // 1. The run's instant.
+  const asOfMs = now();
+  const asOf = new Date(asOfMs).toISOString();
+  const today = istDate(asOfMs);
+  const definition = PROPOSED_COMPARISON;
+  // 2. The store, chosen explicitly.
+  const store = injectedStore ?? await openHistoryStore({ kind: args.store, env, now, warn: print });
+  await store.ready();
+  // 3. The universe mirrored by bars:fetch.
+  const stored = await storedUniverse(store, today);
+  const { row, universe } = stored;
+  const members = new Map(universe.members.map((m) => [m.symbol, m]));
+  const targets = args.universe ? universe.members.map((m) => m.symbol) : [args.symbol];
+  if (args.show !== null && !targets.includes(args.show)) targets.push(args.show);
+  for (const symbol of targets) if (!members.has(symbol)) throw usage(`${symbol} is not a member of universe-${universe.date}`);
+
+  // 4. Every member's series; a fingerprint mismatch refuses that stock only.
+  const { series, refused, storedSeries } = await loadSeries(store, stored, asOfMs);
   if (storedSeries === 0) {
     print(`No daily bars are stored for universe-${universe.date}: run npm run bars:fetch first.`);
     return { ok: false, computed: 0, reused: 0, unavailable: 0, countsOnly: false, runId: null };

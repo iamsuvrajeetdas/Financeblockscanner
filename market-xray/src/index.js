@@ -28,3 +28,7 @@ export { makeEventOutcome, measureOutcomes, summarizeOutcomes } from './outcomes
 export { matchSetState } from './history-state.js';
 export { compareHistory, countComparable, comparisonUnavailable, historyCacheKey, reviveComparisonResult, HISTORY_ENGINE_VERSION } from './comparison.js';
 export { comparisonView } from './comparison-display.js';
+export { RULE_SET } from './rule-sets.js';
+export { COSTS } from './costs.js';
+export { canonicalJson } from './canonical.js';
+export { scanDay, dataDay } from './scan.js';

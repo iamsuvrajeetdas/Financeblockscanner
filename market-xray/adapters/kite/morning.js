@@ -5,8 +5,10 @@
 // shows a Mac notification and sends an iMessage to the user's own phone. Only a
 // successful login or the deadline ends the wait; a stray or failed request to the helper
 // is logged and the helper keeps listening. After the user logs in on this Mac, it saves
-// the session and, from 09:00 IST (the earliest a list without Last-Modified can be dated,
-// MASTER.md), refreshes the instrument lists and the universe. The login itself is always
+// the session and runs the morning refresh (REFRESH_STEPS): from 08:02 IST the daily bars
+// and the scan, then from 09:00 IST (the earliest a list without Last-Modified can be
+// dated, MASTER.md) the instrument lists, the universe and history. The store comes from
+// MX_STORE, which the installed kite-morning.command sets. The login itself is always
 // done by the user; this script never sees a password or TOTP, and never prints the API
 // secret, the access token or the login link.
 //   npm run kite:morning                     the scheduled run (node adapters/kite/morning.js)
@@ -30,6 +32,18 @@ export const SCHEDULE = Object.freeze({ hour: 7, minute: 45, weekdays: Object.fr
 export const DEADLINE_IST = Object.freeze({ hour: 11, minute: 0 });
 export const MIN_WAIT_MS = 30 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/** A session's daily bar is final from 08:00 IST the next day (BARS); the refresh fetches it from 08:02. */
+export const BARS_READY_IST = Object.freeze({ hour: 8, minute: 2 });
+
+/** The morning refresh in order, each step from its IST time; a failed step never stops the next. */
+export const REFRESH_STEPS = Object.freeze([
+  { name: 'bars', at: BARS_READY_IST, args: ['adapters/kite/daily-bars.js'] },
+  { name: 'scan', at: BARS_READY_IST, args: ['jobs/scan.js'] },
+  { name: 'instruments', at: FALLBACK_READY_IST, args: ['adapters/kite/instruments.js'] },
+  { name: 'universe', at: FALLBACK_READY_IST, args: ['adapters/kite/build-universe.js'] },
+  { name: 'history', at: FALLBACK_READY_IST, args: ['jobs/history.js', '--universe'] },
+].map((step) => Object.freeze({ ...step, args: Object.freeze(step.args) })));
 
 /** Reminder texts. The three that name the login deadline take it as HH:MM IST (loginDeadline). */
 export const MESSAGES = Object.freeze({
@@ -157,9 +171,10 @@ ${intervals}
 
 const sh = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
 
-/** The .command file Terminal runs: change to the product folder, run the morning script. */
-export function commandFileText({ node, repoDir, extraArgs = [] }) {
-  return ['#!/bin/zsh', `cd ${sh(repoDir)} || exit 1`, [sh(node), sh('adapters/kite/morning.js'), ...extraArgs.map(sh)].join(' '),
+/** The .command file Terminal runs: change to the product folder, set the store, run the morning script. */
+export function commandFileText({ node, repoDir, extraArgs = [], store }) {
+  return ['#!/bin/zsh', `cd ${sh(repoDir)} || exit 1`, ...(store ? [`export MX_STORE=${sh(store)}`] : []),
+    [sh(node), sh('adapters/kite/morning.js'), ...extraArgs.map(sh)].join(' '),
     'echo', "echo 'Market X-Ray morning job finished. You can close this window.'", ''].join('\n');
 }
 
@@ -195,15 +210,13 @@ async function phoneNotify(env, text) {
 }
 
 async function refresh(repoDir) {
-  const waitMs = msUntilListsReady(Date.now());
-  if (waitMs > 0) {
-    log(`waiting until ${String(FALLBACK_READY_IST.hour).padStart(2, '0')}:${String(FALLBACK_READY_IST.minute).padStart(2, '0')} IST to refresh the instrument lists (an earlier list cannot be dated); keep this window open`);
-    await new Promise((resolveWait) => { setTimeout(resolveWait, waitMs); });
-  }
-  const steps = [['instruments', ['adapters/kite/instruments.js']]];
-  if (existsSync(join(repoDir, 'adapters/kite/build-universe.js'))) steps.push(['universe', ['adapters/kite/build-universe.js']]);
   let ok = true;
-  for (const [name, args] of steps) {
+  for (const { name, at, args } of REFRESH_STEPS) {
+    const waitMs = Math.max(0, msUntilIst(Date.now(), at));
+    if (waitMs > 0) {
+      log(`waiting until ${String(at.hour).padStart(2, '0')}:${String(at.minute).padStart(2, '0')} IST to run ${name}; keep this window open`);
+      await new Promise((resolveWait) => { setTimeout(resolveWait, waitMs); });
+    }
     const result = await run(process.execPath, args, { cwd: repoDir, timeoutMs: 600000 });
     log(`refresh ${name}: ${result.ok ? 'ok' : `failed (exit ${result.code})`}`);
     for (const line of `${result.stdout}\n${result.stderr}`.split('\n').filter(Boolean).slice(-6)) log(`  ${line}`);
@@ -285,11 +298,11 @@ async function setup({ env = process.env } = {}) {
 const supportDir = () => join(homedir(), 'Library', 'Application Support', 'market-xray');
 
 /** Write a .command file for Terminal and return its path. */
-function writeCommand(name, extraArgs = []) {
+function writeCommand(name, extraArgs = [], store = undefined) {
   const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
   mkdirSync(supportDir(), { recursive: true, mode: 0o700 });
   const file = join(supportDir(), name);
-  writeFileSync(file, commandFileText({ node: process.execPath, repoDir, extraArgs }), { mode: 0o700 });
+  writeFileSync(file, commandFileText({ node: process.execPath, repoDir, extraArgs, store }), { mode: 0o700 });
   chmodSync(file, 0o700);
   return file;
 }
@@ -299,12 +312,14 @@ async function install() {
   const plistPath = join(homedir(), 'Library', 'LaunchAgents', `${JOB_LABEL}.plist`);
   const logDir = logDirOf();
   mkdirSync(logDir, { recursive: true });
-  const command = writeCommand('kite-morning.command');
+  // The refresh's store: MX_STORE when set at install time, else the Supabase store chosen on 12 Oct 2026.
+  const store = String(process.env.MX_STORE ?? '').trim() || 'supabase';
+  const command = writeCommand('kite-morning.command', [], store);
   writeFileSync(plistPath, plistXml({ programArguments: ['/usr/bin/open', '-a', 'Terminal', command], workingDirectory: supportDir(), logDir }));
   await run('launchctl', ['bootout', `gui/${uid}`, plistPath]);
   const loaded = await run('launchctl', ['bootstrap', `gui/${uid}`, plistPath]);
   console.log(loaded.ok
-    ? `Installed ${plistPath}: weekdays at ${SCHEDULE.hour}:${String(SCHEDULE.minute).padStart(2, '0')} local time. Logs in ${logDir}.`
+    ? `Installed ${plistPath}: weekdays at ${SCHEDULE.hour}:${String(SCHEDULE.minute).padStart(2, '0')} local time, store ${store}. Logs in ${logDir}.`
     : `launchctl bootstrap failed: ${loaded.stderr.trim()}`);
 }
 

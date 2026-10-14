@@ -1,12 +1,24 @@
 # Market X-Ray — status
 
-Updated 2026-10-13. Contract version `2`.
+Updated 2026-10-14. Contract version `2`.
 
 ## In one paragraph
 
 Slices 1 and 2 (evidence core and demo screen) are as before. A parallel build of eight packages, integrated on 13 Oct 2026, added the dated Kite instrument master and the daily F&O-stock universe, private storage (local files or Supabase) with the daily-bar and history jobs, the slice 3 same-stock history engine, and the slice 4 read-only live lookup. Every part passes its tests on synthetic inputs. Beyond the tests, the master and universe code was checked read-only against the real 12 Oct instrument lists on disk, and on 13 Oct in market hours the lead ran the WebSocket parser and record mappers on Kite's live feed (slice 4 below). **None of the new npm commands has yet run against Kite or Supabase**: no daily bar has been fetched, nothing has been stored, no real comparison has been computed, and `npm run live` with its page has not been opened on real data. Those checks are listed under Next step.
 
 **Nothing on the demo screen (`npm run ui`) is real.** Its Past comparisons come from synthetic demo history. Real history and live data can appear only in the live lookup (`npm run live`, `ui/live.html`), and only after the user steps below.
+
+## Slice 5 scan and call seals (built 14 Oct 2026; nothing sealed yet)
+
+The launch plan is `../NEXT_SESSION.md` (SPEC.md §9 and §17, rules SCAN and SEAL):
+- the rule set `src/rule-sets.js`, still unfrozen, and the cost table `src/costs.js`;
+- the pure scan `src/scan.js`, which reads every input as of the data day D;
+- canonical JSON, with seals hashed into one chain per rule set;
+- migration `002_scan_calls.sql` (`call_seals`, write-once) with `902_drop_scan_calls.sql`, and `putSeal`/`getSeals` in both stores;
+- `npm run scan -- --store local|supabase [--dry-run]`;
+- the morning chain: bars and the scan from 08:02 IST, then the lists, the universe and history from 09:00.
+
+Tested on synthetic data only. Migration 002 is not yet applied to Supabase, and the rule set is not yet frozen, so no real seal exists. The ledger, the replay and the Calls tab (steps 8-11) are not built.
 
 ## Milestone 1: open
 

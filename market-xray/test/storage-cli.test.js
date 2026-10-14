@@ -67,10 +67,10 @@ test('STORE-16 storage:check prints store, key length and fingerprint, region, m
     'Store: Supabase · zvxgvakamywpuqpwxjij.supabase.co · schema market_xray',
     `Key: secret key · 41 characters · fingerprint ${fingerprint(FAKE_SECRET)}`,
     'Region: ap-south-1 (recorded by storage:ack)',
-    'Migration: 001 (code expects 001)',
-    'Security: RLS on 7/7 tables · policies 0 · anon and authenticated privileges none',
+    'Migration: 002 (code expects 002)',
+    'Security: RLS on 8/8 tables · policies 0 · anon and authenticated privileges none',
     'Anon access: blocked (checked with the publishable key)',
-    'Rows: schema_migrations 1 · fetch_runs 1 · fetch_log 0 · universe_snapshots 0 · bar_series 1 · daily_bars 4 · computed_results 0',
+    'Rows: schema_migrations 2 · fetch_runs 1 · fetch_log 0 · universe_snapshots 0 · bar_series 1 · daily_bars 4 · computed_results 0 · call_seals 0',
   ]);
   assert.match(lines[7], /^Size: database 50\.0 MB of 500 MB \(free plan turns read-only above 500 MB\) · market_xray 0\.\d MB$/);
   assert.equal(lines[8], 'Last run: daily-bars ok · started 2026-10-12T16:30:00.000Z · finished 2026-10-12T16:31:00.000Z');
@@ -86,7 +86,7 @@ test('STORE-16 storage:check prints store, key length and fingerprint, region, m
 
   const insecure = [
     ['anon select on a table', (rows) => { rows.find((r) => r.object_name === 'daily_bars').anon_select = true; }, /privileges: anon select on daily_bars/],
-    ['RLS off', (rows) => { rows.find((r) => r.object_name === 'fetch_log').rls_enabled = false; }, /RLS on 6\/7 tables/],
+    ['RLS off', (rows) => { rows.find((r) => r.object_name === 'fetch_log').rls_enabled = false; }, /RLS on 7\/8 tables/],
     ['a policy', (rows) => { rows.find((r) => r.object_name === 'bar_series').policy_count = 1; }, /policies 1/],
     ['schema usage', (rows) => { rows.find((r) => r.object_kind === 'schema').auth_select = true; }, /authenticated select on schema market_xray/],
   ];
@@ -123,7 +123,7 @@ test('STORE-16 storage:check prints store, key length and fingerprint, region, m
   assert.deepEqual(unacknowledged.result.warnings.map((w) => w.code), ['terms_not_acknowledged']);
   assert.ok(unacknowledged.lines.includes('Region: not recorded (run npm run storage:ack)'));
   assert.ok(unacknowledged.lines.some((l) => /^Warning: terms_not_acknowledged · the Kite storage caveat has not been acknowledged.*refuse the Supabase store until then\. See SPEC\.md#adp-terms_not_acknowledged$/.test(l)));
-  assert.ok(unacknowledged.lines.includes('Security: RLS on 7/7 tables · policies 0 · anon and authenticated privileges none'), 'the other checks still run');
+  assert.ok(unacknowledged.lines.includes('Security: RLS on 8/8 tables · policies 0 · anon and authenticated privileges none'), 'the other checks still run');
   const unreadableAck = supabaseEnv();
   chmodSync(join(unreadableAck.MARKET_XRAY_CONFIG_DIR, 'storage.env'), 0o644);
   const insecureAck = await runCheck(unreadableAck, fake, clock);
@@ -132,7 +132,7 @@ test('STORE-16 storage:check prints store, key length and fingerprint, region, m
   const old = makeFakePostgrest({ migrations: [] });
   const mismatch = await runCheck(env, old, clock);
   assert.deepEqual([mismatch.result.ok, codes(mismatch.result)], [false, ['migration_mismatch']]);
-  assert.ok(mismatch.lines.includes('Migration: unknown (code expects 001)'));
+  assert.ok(mismatch.lines.includes('Migration: unknown (code expects 002)'));
   const hidden = makeFakePostgrest();
   hidden.inject({ path: 'schema_migrations', status: 406, body: { code: 'PGRST106', message: 'The schema must be one of the following: public' } });
   assert.deepEqual(codes((await runCheck(env, hidden, clock)).result), ['schema_not_exposed']);

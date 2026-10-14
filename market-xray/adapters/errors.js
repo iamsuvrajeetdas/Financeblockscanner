@@ -33,6 +33,7 @@ export const ADAPTER_ERROR_CODES = Object.freeze({
   kite_permission: 'Kite refused a request for lack of permission or subscription.',
   kite_rejected: 'Kite refused a request parameter.',
   bad_candle: 'A Kite candle failed validation.',
+  already_sealed: 'A seal for that rule set and data day, or on the same previous hash, is already stored.',
 });
 
 const MESSAGE_CAP = 300;

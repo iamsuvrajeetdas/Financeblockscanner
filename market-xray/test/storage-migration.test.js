@@ -12,6 +12,8 @@ import { readDoc, tableUnder } from './_support/markdown.js';
 const read = (name) => readFileSync(new URL(`../storage/migrations/${name}`, import.meta.url), 'utf8');
 const INIT = read('001_init.sql');
 const DROP = read('900_drop.sql');
+const CALLS = read('002_scan_calls.sql');
+const DROP_CALLS = read('902_drop_scan_calls.sql');
 /** SQL with whole-line comments removed; statements of these files never hold '--' inline. */
 const code = (sql) => sql.split('\n').filter((line) => !/^\s*--/.test(line)).join('\n');
 const statements = (sql) => code(sql).split(';').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
@@ -54,7 +56,7 @@ test('STORE-14 001_init.sql: schema, domain, RLS on every table, no policy, gran
   assert.match(sql, /comment on schema market_xray is 'Market X-Ray private storage \(SPEC\.md §14\)\. Kite API content for the account holder''s private use only\.';/);
   assert.match(sql, /^create domain market_xray\.price_text as text check \(value ~ '\^\(0\|\[1-9\]\[0-9\]\{0,11\}\)\(\[\.\]\[0-9\]\{1,8\}\)\?\$' and value !~ '\^0\(\[\.\]0\+\)\?\$'\);$/m);
   const created = [...sql.matchAll(/create table market_xray\.([a-z_]+) \(/g)].map((m) => m[1]);
-  assert.deepEqual(created, Object.keys(TABLES));
+  assert.deepEqual([...created, 'call_seals'], Object.keys(TABLES), '001 creates every table but call_seals, which 002 adds (STORE-19)');
   const rls = [...sql.matchAll(/^alter table market_xray\.([a-z_]+) enable row level security;$/gm)].map((m) => m[1]);
   assert.deepEqual(rls, created, 'every table has row-level security');
   assert.doesNotMatch(INIT, /create policy/i);
@@ -80,7 +82,7 @@ test('STORE-14 001_init.sql: schema, domain, RLS on every table, no policy, gran
   assert.match(sql, /check \(first_retrieved_at >= \(\(session_date \+ 1\) \+ time '02:30'\) at time zone 'UTC'\)/);
   assert.match(INIT, /^-- 02:30 UTC is 08:00 IST: a bar is kept only once final, on the next calendar day\.$/m);
 
-  const parsed = parseTables(INIT);
+  const parsed = { ...parseTables(INIT), ...parseTables(CALLS) };
   for (const table of Object.keys(TABLES)) assert.deepEqual(parsed[table], [...columnsOf(table)], `${table} columns equal schema.js in order`);
   for (const table of ['universe_snapshots', 'bar_series', 'daily_bars', 'computed_results']) assert.ok(parsed[table].includes('provenance'), `${table} has provenance`);
   for (const fn of ['storage_sizes', 'security_report']) {
@@ -98,7 +100,7 @@ test('STORE-14 001_init.sql: schema, domain, RLS on every table, no policy, gran
   assert.match(DROP, /Exposed schemas/);
   assert.match(DROP, /supabase\/supabase#45904/);
   assert.match(DROP, /irreversible/);
-  assert.deepEqual([SCHEMA, MIGRATION_VERSION], ['market_xray', '001']);
+  assert.deepEqual([SCHEMA, MIGRATION_VERSION], ['market_xray', '002']);
 
   const domain = /^(0|[1-9][0-9]{0,11})([.][0-9]{1,8})?$/;
   const zero = /^0([.]0+)?$/;
@@ -107,6 +109,26 @@ test('STORE-14 001_init.sql: schema, domain, RLS on every table, no policy, gran
     try { canonical = formatPrice(parsePrice(text)) === text && text.split('.')[0].length <= 12; } catch { canonical = false; }
     assert.equal(domain.test(text) && !zero.test(text), canonical, `price_text and the price rule agree on ${text}`);
   }
+});
+
+test('STORE-19 002_scan_calls.sql adds call_seals: two keys, a write-once trigger, RLS and service_role only; 902 drops it and the 002 row', () => {
+  const sql = code(CALLS);
+  assert.deepEqual([...sql.matchAll(/create table market_xray\.([a-z_]+) \(/g)].map((m) => m[1]), ['call_seals']);
+  assert.match(sql, /, primary key \(rule_set_id, data_date\), unique \(rule_set_id, prev_hash\)\);$/m);
+  assert.match(sql, /language plpgsql set search_path = ''/);
+  assert.match(sql, /if tg_op = 'UPDATE' then\s+raise exception 'market_xray\.call_seals rows are write-once';\s+end if;\s+new\.inserted_at := now\(\);/);
+  assert.match(sql, /^create trigger call_seals_write_once before insert or update on market_xray\.call_seals for each row execute function market_xray\.call_seals_write_once\(\);$/m);
+  assert.match(sql, /^alter table market_xray\.call_seals enable row level security;$/m);
+  assert.doesNotMatch(CALLS, /create policy/i);
+  assert.deepEqual([...sql.matchAll(/^(grant|revoke) .*$/gm)].map((m) => m[0]), [
+    'revoke all on market_xray.call_seals from public, anon, authenticated;',
+    'revoke all on function market_xray.call_seals_write_once() from public, anon, authenticated;',
+    'grant select, insert, delete on market_xray.call_seals to service_role;',
+  ]);
+  assert.match(sql, /insert into market_xray\.schema_migrations \(version\) values \('002'\);\s*commit;\s*notify pgrst, 'reload schema';\s*$/);
+  assert.match(CALLS.slice(0, CALLS.indexOf('begin;')), /SQL Editor > New query[\s\S]*902_drop_scan_calls\.sql/);
+  assert.deepEqual(statements(DROP_CALLS), ['begin', 'drop table if exists market_xray.call_seals', 'drop function if exists market_xray.call_seals_write_once()',
+    "delete from market_xray.schema_migrations where version = '002'", 'commit', "notify pgrst, 'reload schema'"]);
 });
 
 const SPEC = readDoc('SPEC.md');

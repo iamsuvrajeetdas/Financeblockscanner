@@ -13,7 +13,8 @@ Stored, and only this:
 | `universe_snapshots` | The sealed daily universe (one document per date) | `snapshot_date` |
 | `fetch_runs`, `fetch_log` | The run log: one row per run, one line per stock per run | `run_id`; `run_id`, `instrument_key` |
 | `computed_results` | Cached history results, one per stock, rule version and kind | `instrument_key`, `rule_version`, `result_kind` |
-| `schema_migrations` | The migration version (`001`) | `version` |
+| `call_seals` | One write-once seal of the daily scan per rule set and data day: its lists, every stock's gate reasons and the hash chain (SPEC.md §17) | `rule_set_id`, `data_date` |
+| `schema_migrations` | The migration versions (`001`, `002`) | `version` |
 
 Never stored: ticks, quotes, order-book depth, keys, tokens or anything from the live lookup. Kite instrument lists stay in `data/kite/` on this computer and are never uploaded or deleted by these commands.
 
@@ -29,7 +30,7 @@ No command picks a store for you: pass `--store local` or `--store supabase`, or
 ## One-time Supabase setup (dashboard)
 
 1. **Region.** Open Settings > General and note the region (for example `ap-south-1`, Mumbai). You will type it at `npm run storage:ack`.
-2. **Tables.** Open SQL Editor > New query, paste all of `storage/migrations/001_init.sql`, and Run. It creates the schema, the seven tables, two report functions, turns row-level security on everywhere, adds no policies, and grants access to `service_role` only.
+2. **Tables.** Open SQL Editor > New query, paste all of `storage/migrations/001_init.sql`, and Run. It creates the schema, the seven tables, two report functions, turns row-level security on everywhere, adds no policies, and grants access to `service_role` only. Then do the same with `storage/migrations/002_scan_calls.sql`, which adds `call_seals` (write-once: a trigger stamps the insert time and refuses updates). `902_drop_scan_calls.sql` undoes 002 and deletes every seal; export them first.
 3. **Data API.** Open Integrations > Data API > Settings > Exposed schemas, add `market_xray`, and save.
 
 Then run `npm run storage:check -- --store supabase` (below).
@@ -49,9 +50,10 @@ The secret key is already saved in `~/.config/market-xray/supabase.env` (mode 60
 | Command | What it does |
 |---|---|
 | `npm run storage:ack` | Shows the Kite storage caveat (below). You type `I ACCEPT THE KITE STORAGE CAVEAT` and the region from Settings > General (or `-` if unknown or local only). Records the date, the caveat's fingerprint and the region in `~/.config/market-xray/storage.env`. Works only in an interactive terminal; nothing else can acknowledge for you. If the caveat text ever changes, run it again. |
-| `npm run storage:check -- --store supabase` | Read-only health check: store, key length and fingerprint, recorded region, migration, security report (RLS on 7/7 tables, 0 policies, no `anon` or `authenticated` privileges or schema usage), the anon probe, row counts, database size and the last run. Exits non-zero on a settings error, a migration mismatch, an insecure database or an anon probe that reads rows. A missing acknowledgement and a region outside India are warnings, since the check stores nothing; `bars:fetch` and `history` still refuse the Supabase store until `storage:ack` is done. `--store local` checks the local folder: mode 700, and every file and sub-folder closed to other users (exits non-zero and names a `chmod` otherwise). |
+| `npm run storage:check -- --store supabase` | Read-only health check: store, key length and fingerprint, recorded region, migration, security report (RLS on 8/8 tables, 0 policies, no `anon` or `authenticated` privileges or schema usage), the anon probe, row counts, database size and the last run. Exits non-zero on a settings error, a migration mismatch, an insecure database or an anon probe that reads rows. A missing acknowledgement and a region outside India are warnings, since the check stores nothing; `bars:fetch` and `history` still refuse the Supabase store until `storage:ack` is done. `--store local` checks the local folder: mode 700, and every file and sub-folder closed to other users (exits non-zero and names a `chmod` otherwise). |
 | `npm run bars:fetch -- --store local\|supabase` | Fetches final Kite day candles for the universe (incremental, resumable, about 3 requests a second). `--dry-run` and `--symbols A,B` print the plan and write nothing; `--reconcile` refetches the full window. Needs the acknowledgement. |
 | `npm run history -- --store local\|supabase --universe` | Builds and caches same-stock history results from stored bars (`--symbol S` for one stock, `--show S` to print a panel, `--counts-only`). |
+| `npm run scan -- --store local\|supabase [--dry-run]` | Scans the latest data day and seals it once into `call_seals`; `--dry-run` prints the lists and writes nothing. |
 | `npm run storage:purge -- --store local\|supabase\|both` | Lists row counts and deletes nothing. |
 | `npm run storage:purge -- --yes --store local\|supabase\|both` | Deletes every stored row (keeping only the migration record), refused while a run holds its lease. `both` skips Supabase only when it is not configured at all (no `supabase.env` and no `SUPABASE_*` variable), and then says it was neither checked nor purged; a partly saved or unreadable Supabase setting stops the purge instead. In the local folder it deletes only the files the store itself writes, and leaves a folder without the store's `VERSION` file alone. `--store` always needs a value. Never touches `data/kite/`. |
 

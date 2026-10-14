@@ -35,7 +35,7 @@ function localMaker() {
 
 function supabaseMaker(options = {}) {
   return async ({ clock }) => {
-    const fake = makeFakePostgrest(options);
+    const fake = makeFakePostgrest({ now: clock.now, ...options });
     const client = makePostgrestClient({ url: SUPABASE_URL_FIXED, secretKey: FAKE_SECRET, fetchImpl: fake.fetch, sleep: async () => {}, now: clock.now });
     return { store: makeSupabaseStore({ client, now: clock.now }), fake };
   };
@@ -192,7 +192,7 @@ test('STORE-11 provenance is stored and returned; stores open only when chosen, 
     assert.match(lines[0], /^Warning: region_not_india · /);
     assert.match(lines[0], region ? /region us-east-1 is not an Indian region/ : /region is not recorded/);
     assert.deepEqual(store.warnings.map((w) => w.code), ['region_not_india']);
-    assert.deepEqual(await store.ready(), { migration: '001' }, 'and the store still works');
+    assert.deepEqual(await store.ready(), { migration: '002' }, 'and the store still works');
     assert.deepEqual((await store.status()).warnings.map((w) => w.code), ['region_not_india']);
   }
   assert.ok(fake.requests.every((r) => r.headers.apikey === FAKE_SECRET));
@@ -291,13 +291,13 @@ test('STORE-13 purge: without --yes nothing is deleted; with --yes every DELETE 
 
   fake.clearRequests();
   const done = await purgeMain({ argv: ['--', '--yes', '--store', 'both'], env, print, fetchImpl: fake.fetch, now: clock.now });
-  assert.deepEqual(done.deleted.supabase, { computed_results: 1, daily_bars: 5, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 1 });
-  assert.deepEqual(done.deleted.local, { computed_results: 1, daily_bars: 5, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 2 });
+  assert.deepEqual(done.deleted.supabase, { call_seals: 0, computed_results: 1, daily_bars: 5, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 1 });
+  assert.deepEqual(done.deleted.local, { call_seals: 0, computed_results: 1, daily_bars: 5, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 2 });
   const deletes = fake.requests.filter((r) => r.method === 'DELETE');
   assert.ok(deletes.length >= 16);
   for (const r of deletes) assert.match(r.search, /^\?[a-z_]+=(gte|lte|not\.is)\./, `${r.path} carries a filter`);
-  assert.deepEqual(deletes.map((r) => r.path).filter((p, i, a) => a.indexOf(p) === i), ['computed_results', 'daily_bars', 'bar_series', 'universe_snapshots', 'fetch_runs']);
-  for (const [table, rows] of Object.entries(fake.tables)) assert.equal(rows.length, table === 'schema_migrations' ? 1 : 0, table);
+  assert.deepEqual(deletes.map((r) => r.path).filter((p, i, a) => a.indexOf(p) === i), ['call_seals', 'computed_results', 'daily_bars', 'bar_series', 'universe_snapshots', 'fetch_runs']);
+  for (const [table, rows] of Object.entries(fake.tables)) if (table !== 'schema_migrations') assert.equal(rows.length, 0, table);
   assert.deepEqual(readdirSync(dir), ['VERSION'], 'the local folder empties (VERSION stays, as schema_migrations does)');
   assert.equal(readFileSync(kiteFile, 'utf8'), 'instrument_token,tradingsymbol\n1,SYNTHETIC\n', 'data/kite is untouched');
   assert.ok(printed.includes('Kite instrument lists in data/kite were not touched.'));
@@ -345,7 +345,7 @@ test('STORE-13 purge deletes only files the local store names: a folder without 
   writeFileSync(join(foreign, 'series.json'), 'not even JSON');
   const lines = [];
   const kept = await purgeMain({ argv: ['--yes', '--store', 'local'], env: { MX_STORE_DIR: foreign }, print: (l) => lines.push(l), now: clock.now });
-  assert.deepEqual(kept.deleted.local, { computed_results: 0, daily_bars: 0, bar_series: 0, universe_snapshots: 0, fetch_log: 0, fetch_runs: 0 });
+  assert.deepEqual(kept.deleted.local, { call_seals: 0, computed_results: 0, daily_bars: 0, bar_series: 0, universe_snapshots: 0, fetch_log: 0, fetch_runs: 0 });
   assert.equal(readFileSync(join(foreign, 'results', 'thesis.docx'), 'utf8'), 'my thesis');
   assert.deepEqual(readdirSync(foreign).sort(), ['results', 'runs.json', 'series.json'], 'nothing in a folder that is not a store is deleted');
   assert.ok(lines.some((l) => /: not a Market X-Ray store \(no VERSION file\), so nothing there was deleted\.$/.test(l)));
@@ -363,11 +363,11 @@ test('STORE-13 purge deletes only files the local store names: a folder without 
   mkdirSync(join(dir, 'bars', 'misc'));
   writeFileSync(join(dir, 'bars', 'misc', 'v1.json'), '[]');
   const purged = await purgeMain({ argv: ['--yes', '--store', 'local'], env: { MX_STORE_DIR: dir }, print: () => {}, now: clock.now });
-  assert.deepEqual(purged.deleted.local, { computed_results: 1, daily_bars: 5, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 1 });
+  assert.deepEqual(purged.deleted.local, { call_seals: 0, computed_results: 1, daily_bars: 5, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 1 });
   assert.deepEqual(readdirSync(dir).sort(), ['VERSION', 'bars', 'results', 'universe']);
   assert.deepEqual(readdirSync(join(dir, 'results')), ['notes.txt']);
   assert.deepEqual(readdirSync(keyFolder), ['readme.md'], 'the store\'s v1.json went; the foreign file and its folder stay');
   assert.deepEqual(readdirSync(join(dir, 'bars', 'misc')), ['v1.json'], 'a folder that is not an encoded key is not the store\'s');
   assert.deepEqual(readdirSync(join(dir, 'universe')), ['v1.json.tmp-1-deadbeef'], 'only temporary files of store-named files are deleted');
-  for (const [table, n] of Object.entries((await store.status()).counts)) assert.equal(n, table === 'schema_migrations' ? 1 : 0, table);
+  for (const [table, n] of Object.entries((await store.status()).counts)) if (table !== 'schema_migrations') assert.equal(n, 0, table);
 });

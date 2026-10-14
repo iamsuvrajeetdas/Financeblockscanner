@@ -56,14 +56,32 @@ Its storage, chain, verify, resettle and board-server designs (§3.3-3.6, §3.8,
 
 ## Status
 
-- `main` on GitHub is 93605cb: slices 1-4 plus storage. 498 tests pass in all three time zones (re-run on a clean clone, 14 Oct, 17 s).
-- Not committed yet in the iCloud working copy: `market-xray/CALL_LEDGER_SPEC.md` (revised), `market-xray/plans/call-ledger/VERIFICATION.md` (new), and the handover files changed on 14 Oct.
+Updated 14 Oct 2026, late evening. The prompt above was for steps 0-7. The next session builds steps 8-11.
+
+- **Where:** `~/code/Financeblockscanner`, branch `call-ledger-launch` (not pushed). `main` on GitHub (b65e526) already had the four handover docs, and `market-xray/data/` was copied. Work only in this clone.
+- **Built, steps 1-6** (513 tests pass in all three time zones):
+  - `src/rule-sets.js` (rule set unfrozen until step 7) and `src/costs.js`, listed in SPEC §9;
+  - the pure scan `src/scan.js`, with every fixture in step 2;
+  - `src/canonical.js` and the seal hash, with a golden vector;
+  - migration `002_scan_calls.sql`, `902_drop_scan_calls.sql`, and `putSeal`/`getSeals` in both stores;
+  - `npm run scan -- --store local|supabase [--dry-run]`;
+  - the morning chain in `adapters/kite/morning.js` (`REFRESH_STEPS`).
+
+  SPEC.md (rules SCAN and SEAL, §17), DATA_CONTRACT.md, STORAGE.md, STATUS.md and README are updated.
+- **Not done yet:**
+  - Migration 002 is not applied: the Supabase connector cannot see project `zvxgvakamywpuqpwxjij`. Until it is applied, every store command refuses Supabase with `migration_mismatch`, so no real dry-run has run.
+  - The launchd job still runs from the Documents path.
+  - Step 7, the freeze, is still to come.
+- **Store data:** Supabase holds bars through 12 Oct (155,786 rows, 213 series) and one universe, 13 Oct. A real dry-run needs `bars:fetch` first, so that D (13 Oct) has its universe.
+- **Then: steps 8-11** (ledger, replay, Calls tab, docs), before the first exit and before 5 Nov.
 - Zerodha storage request: sent.
 - Kite access ends 12 Nov unless renewed. The renewal decision is due about 5 Nov.
 - Goal: the first live seal on the morning after the build lands. The user logs in to Kite by 08:45 IST.
 - Live lookup: http://127.0.0.1:4175/ui/live.html
 
 ## Blocker 0: build outside iCloud
+
+Done on 14 Oct, except item 4, which waits for the user's yes.
 
 This repo sits under `~/Documents`, which iCloud manages. iCloud sync is disabled on this Mac, and about 250 files here are evicted placeholders, including `test/_support/*.js`, `package.json`, `SPEC.md` and 480 files under `.git`. Reading them can hang. On 14 Oct, `git status`, `git diff` and `git fetch` all hung, so tests can't be trusted here either.
 

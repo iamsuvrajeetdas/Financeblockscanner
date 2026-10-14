@@ -1,6 +1,6 @@
 # Market X-Ray evidence contract — SPEC
 
-Contract version `2`. Slices 1–4 of the build in `CLAUDE_BUILD_HANDOFF.md` §3 (slice 5 not built). This file is normative for code in `src/` and for the adapter rules in sections 11 and 13–16; `PLAN_SLICE1.md` to `PLAN_SLICE4.md`, `MASTER.md` and `STORAGE.md` hold the reviewed plans and their decision records. Where they differ, this file wins for signatures.
+Contract version `2`. Slices 1–4 of the build in `CLAUDE_BUILD_HANDOFF.md` §3, and slice 5's scan and call seals (section 17; its screen is not built). This file is normative for code in `src/` and for the adapter rules in sections 11 and 13–16; `PLAN_SLICE1.md` to `PLAN_SLICE4.md`, `MASTER.md` and `STORAGE.md` hold the reviewed plans and their decision records. Where they differ, this file wins for signatures.
 
 The library turns source rows into typed, validated, deep-frozen evidence records and gives each one honest wording. src/ has no network access and no ranking; adapters live outside src/. Fixtures are synthetic.
 
@@ -24,11 +24,11 @@ Rule ids prefix test names, so a failing test points at its rule.
 | DRIFT | This file and `DATA_CONTRACT.md` stay in step with the code (checked by `test/contract-drift.test.js`). |
 | PORT | `src/` is plain browser-portable ES modules: relative `./` imports only, no Node globals, no regex literals, no clock or local-time calls. |
 | DEMO | `npm run demo` prints every fixture and never prints `Live`. |
-| KITE | Kite Connect tooling under `adapters/kite/` keeps the API key, secret and session token in `~/.config/market-xray` (outside the repository, mode 600) or the environment, never prints the secret or token, and makes read-only calls. The account holder logs in to Kite themselves. Day candles come from `/instruments/historical/<token>/day` at about 3 requests a second at most, in chunks of at most 1,800 days (2,000 is reported). The login callback on 127.0.0.1 answers only a top-level navigation (`Sec-Fetch-Mode` `navigate`, `Sec-Fetch-Dest` `document`, when sent) whose Host is its own address. `npm run kite:morning` is the morning job (`adapters/kite/morning.js`; `--install` adds a launchd job for 07:45 IST on weekdays that opens it in Terminal): it opens the Kite login, shows a Mac notification and sends an iMessage to the address saved by `--setup` in `notify.env` (values reach `osascript` as arguments, never inside the script); its texts name the real deadline (11:00 IST, or 30 minutes after a late start); only a successful login or that deadline ends the wait; and it refreshes the instrument lists and the universe no earlier than 09:00 IST (MASTER). |
+| KITE | Kite Connect tooling under `adapters/kite/` keeps the API key, secret and session token in `~/.config/market-xray` (outside the repository, mode 600) or the environment, never prints the secret or token, and makes read-only calls. The account holder logs in to Kite themselves. Day candles come from `/instruments/historical/<token>/day` at about 3 requests a second at most, in chunks of at most 1,800 days (2,000 is reported). The login callback on 127.0.0.1 answers only a top-level navigation (`Sec-Fetch-Mode` `navigate`, `Sec-Fetch-Dest` `document`, when sent) whose Host is its own address. `npm run kite:morning` is the morning job (`adapters/kite/morning.js`; `--install` adds a launchd job for 07:45 IST on weekdays that opens it in Terminal, through a command file that sets `MX_STORE`): it opens the Kite login, shows a Mac notification and sends an iMessage to the address saved by `--setup` in `notify.env` (values reach `osascript` as arguments, never inside the script); its texts name the real deadline (11:00 IST, or 30 minutes after a late start); only a successful login or that deadline ends the wait; and after the login it runs `REFRESH_STEPS` in order, each from its IST time: `bars:fetch` and `scan` from 08:02, then the instrument lists, the universe and `history --universe` no earlier than 09:00 (MASTER). A failed step never stops the next, and any failure sends the refresh notice. |
 | PROBE | Probe tooling under `probe/` reads a source file passed as a path, maps rows to constructor inputs, and reports each rejected row with its error code. It is research tooling, never imported by `src/`. |
 | UI | The slice 2 screen (`ui/`, section 12) shows only strings from its view model, inserted with `textContent`. Evidence wording comes from the display functions and `src/text.js`; `ui/copy.js` holds interface words only. Every row shows its primary record's `displayStatus` (in a synthetic setup, `Demo data` with that record's state, never `Live`), and a line under the header always says the setups are not qualified, not ranked and from no scan. A reported primary that is superseded or withdrawn at the screen time refuses the setup (`invalid_primary`). A missing kind reads `Unavailable · not loaded for this stock`, or `source not connected` when no source for it is connected; never zero. Each side shows at most five. `ui/` never reads the clock, and its Content-Security-Policy allows nothing beyond its own origin. The detail's Past comparisons come from `comparisonView`; the slice 4 lookup (`ui/live.html`) shows only observed records revived from the local live server, through the same section builders (`ui/sections.js`), never fixtures; its Content-Security-Policy differs from the slice 2 page only by `connect-src 'self'`. |
 | MASTER | Kite instrument lists are saved one file per exchange and validity date in the gitignored `data/kite/`, with a sidecar recording how the date was set (Last-Modified, or a fetch at or after 09:00 IST not on a month's first weekday). A list's tick applies to its whole calendar month and never across a month boundary; a tick that changes within a month is refused. Tokens and universes are used only on their own date (`snapshot_date`). The default universe is every NSE equity whose tradingsymbol is the underlying of a stock future in the same day's NFO list; index futures, underlyings without an equity row and stocks with a rejected row are excluded and named; an empty universe, or one whose members changed by more than 10% of the previous snapshot's without `--accept-change`, is refused. Snapshots are sealed by a hash over list hashes and members. |
-| STORE | Node storage keeps only daily bars of the universe, universe snapshots, a run log and computed history, never ticks, quotes or depth. Supabase is reached only through PostgREST in schema `market_xray` of project `zvxgvakamywpuqpwxjij`, with the secret key from `~/.config/market-xray/supabase.env` on the `apikey` header only. Every table has RLS on, no policies and no grants to `anon` or `authenticated`, which `npm run storage:check` verifies. Prices are decimal text. A series is replaced by writing a new version and switching one pointer. No store is chosen automatically; tests cannot reach a real store; `npm run storage:purge -- --yes` deletes everything. |
+| STORE | Node storage keeps only daily bars of the universe, universe snapshots, a run log, computed history and call seals, never ticks, quotes or depth. Supabase is reached only through PostgREST in schema `market_xray` of project `zvxgvakamywpuqpwxjij`, with the secret key from `~/.config/market-xray/supabase.env` on the `apikey` header only. Every table has RLS on, no policies and no grants to `anon` or `authenticated`, which `npm run storage:check` verifies. Prices are decimal text. A series is replaced by writing a new version and switching one pointer. No store is chosen automatically; tests cannot reach a real store; `npm run storage:purge -- --yes` deletes everything. |
 | SECRET | Secrets and the storage acknowledgement are typed by the user at a hidden prompt in a terminal (`npm run secret:set -- supabase`, `npm run storage:ack`), never echoed, printed or written outside `~/.config/market-xray/` (file mode 600, folder 700). Loaders refuse a settings file other users can read, and errors redact keys. |
 | FETCH | `npm run bars:fetch` reads Kite day candles for the universe at about 3 requests a second at most. It keeps a candle for session D only when retrieved at or after 08:00 IST on D+1, converts floats to exact decimals without rounding, and marks the latest close `matches`, `differs` or `unchecked` against Kite's `/quote/ohlc` previous close. It detects restatements on a 14-day overlap and a weekly reconcile, and is incremental, idempotent and resumable. A restated bar keeps a `differs` mark (a split adjustment does not add a missed closing auction, so the bar stays a gap in history) and is otherwise reset to `unchecked`. A bad candle stops only its stock. Storing needs the user's acknowledgement of Kite's storage terms. |
 | JOB | `npm run history` builds daily series from the store, verifies each series fingerprint, builds the calendar from the universe's bars, and caches one comparison per stock and rule version; before a rule's freeze instant it prints counts only. |
@@ -43,6 +43,8 @@ Rule ids prefix test names, so a failing test points at its rule.
 | TICK | `adapters/kite/ticker.js` parses Kite WebSocket binary messages as documented: big-endian unsigned values, a 2-byte packet count and 2-byte lengths, packets of 8, 28, 32, 44 or 184 bytes, integer paise, epoch seconds and a 1-byte heartbeat. A length mismatch or an undocumented length is refused, never padded. |
 | LIVE | `adapters/kite/live-map.js` and `live-store.js` follow section 11. They expect five levels, set `truncated` false and drop trailing empty levels. Exchange time is required and never adjusted, and receive time comes from the local clock. Prices are exact paise or checked floats. Futures quantities are in declared shares, checked against the lot. An auction's indicative price never becomes Now. A failing record is excluded with `{kind, field, code}` shown and logged, while the rest load. Nothing is stored. |
 | STREAM | `adapters/kite/stream.js` holds one read-only WebSocket (subscribe and full mode only). It reconnects with capped backoff after a close or 5 s of silence, resubscribes every token, stops at the session's 06:00 IST expiry, and refuses more than 3,000 instruments. |
+| SCAN | `scanDay` (`src/scan.js`, section 17) applies rules `zone-daily-1` and `gates-daily-1` to the data day D, the calendar's latest session that is not a confirmed short session. It returns at most five buying and five selling setups and the first failing gate of every stock and side. Every input is read as of D, never as of a stock's latest bar, so a short session after D or a later bar changes nothing. Prices compare exactly as BigInt at 8 decimals, and ranks cross-multiply volume and M2 in BigInt, with ties broken by symbol code units. Zone bounds round outward to the tick of the base session's month. The one rule set (`src/rule-sets.js`) and the cost table (`src/costs.js`) are listed in section 9. |
+| SEAL | `npm run scan` (`jobs/scan.js`, section 17) writes at most one seal per rule set and data day to `call_seals`. A seal is write-once (`already_sealed`), its text is `canonicalJson` (keys sorted, no whitespace, safe integers only, decimals as strings), and its hash is SHA-256 of that text followed by the previous seal's hash (64 zeros for the first), so each rule set's seals form one chain. The job never seals before the freeze or when the constants differ from the pinned hash, stops below 95% coverage, and makes no Kite call. |
 | SERVE | `npm run live` serves `ui/`, `src/` and same-origin JSON and event-stream endpoints on 127.0.0.1 only. It refuses foreign Host and Origin headers and cross-site fetches, serves only whitelisted files, writes nothing, and never sends a key or token to the page. The coverage line counts only quotes that are current at the payload's `asOf` and every excluded record, listed or not; a session Kite ends early reads as expired, with or without the stream. |
 
 Further rules:
@@ -179,6 +181,11 @@ Everything below is exported from `src/index.js`. Context arguments are one obje
 | comparison | `reviveComparisonResult` | `reviveComparisonResult(jsonOrPlain)` | a new registered ComparisonResult; nested records are rebuilt and the cache key and summaries recomputed | REC codes, `series_mismatch` |
 | comparison | `HISTORY_ENGINE_VERSION` | constant | `'hist-engine-1'` | — |
 | comparison-display | `comparisonView` | `comparisonView(result, {asOf, policy})` | a deep-frozen view of plain strings for the Past comparisons panel (status, reference, searched and found lines, Last 5 and Last 10 tables, baseline, pending, examples, rules, caveat) | `unvalidated_record`, `time_order`, `ctx_required` |
+| rule-sets | `RULE_SET` | constant | `{constants, frozenAt, constantsHash}`: the one call rule set (section 9) | — |
+| costs | `COSTS` | constant | cost table `costs-in-1` (section 9) | — |
+| canonical | `canonicalJson` | `canonicalJson(value)` | the canonical JSON text a seal hashes | `bad_type` (a fraction, undefined, a BigInt or a function) |
+| scan | `dataDay` | `dataDay(calendar)` | the calendar's latest session that is not a confirmed short session, or null | `unvalidated_record` |
+| scan | `scanDay` | `scanDay({asOf, calendar, stocks, ticks, constants})`; `stocks` is one `{symbol, series?, error?}` per member, `ticks` each symbol's month tick schedule | plain JSON `{dataDate, coverage, buying, selling, reasons}` (section 17) | `ctx_required`, `unknown_ctx_key`, `bad_type` (no full session), `unvalidated_record` |
 
 Display strings are plain text. Renderers must insert them with `textContent`, never as HTML. Records are plain data and can cross a worker or HTTP boundary as JSON; the receiver must call `reviveRecord` before using them.
 
@@ -336,7 +343,7 @@ Correction fields are `sourceVersion` and `supersedesSourceVersion` (the source'
 | Search with no match | slice 2 | `No demo setups match "<query>"` and a clear-search button |
 | Sparse / pending history | slice 3 | found, matured and pending counts; fewer than five shown unpadded; pending listed separately; `Insufficient comparable history` for a baseline under 20; partial coverage for gaps |
 | Live | slice 4 | `Live`, `Live · <phase>`, `As of` and `Market closed` from observed Kite quotes and books in the lookup (section 16) |
-| Fewer than five, No matches, Outside shortlist | slice 5 | — |
+| Fewer than five, No matches, Outside shortlist | slice 5 | the scan lists fewer than five without filling a slot, an empty side, and `outside_shortlist` with its rank (SCAN); the screen is not built |
 
 ## 9. Proposed, not implemented
 
@@ -345,6 +352,47 @@ Confirmed scope: stocks first, futures volume and open interest as context, opti
 Proposed for slice 5, unvalidated: eligibility needs a valid zone when one is used, fresh adequate coverage, unusually high comparable volume, declared tradability rules and a nearby level supported by the chosen evidence type. Thresholds, lookbacks, tick or ATR distance and level grouping must be written here, marked proposed, before live integration. Ranking within each side keeps the existing transparent relative-volume order. Scope applies before each side's cap of five. No confidence or profitability score.
 
 Implemented in slice 3 with proposed constants (rule `hist-daily-1`, frozen 2026-10-13T00:00:00+05:30, PLAN_SLICE3.md). Thresholds were chosen from session and episode counts before any outcome was computed. History never changes eligibility or rank.
+
+### Rule set and costs (slice 5, proposed until the freeze)
+
+The scan and the paper calls use one rule set, `RULE_SET` in `src/rule-sets.js` (CALL_LEDGER_SPEC.md §3.7, without `minSealDays`). Its id is `rs-` plus the first 12 hex characters of SHA-256 of `canonicalJson(RULE_SET.constants)`. `frozenAt` and `constantsHash` are set once, at the freeze before the first live seal; a change after that is a new rule set. M2 is the sum of the two middle values of the 20 baseline sessions, twice the median, so no gate ever halves or rounds. Costs (`COSTS` in `src/costs.js`) are separate: they apply on read, are never sealed, and every rate is unverified until checked against the exchange circulars and the user's contract note. A rate `n/d` is charged as `divRoundHalfAway(turnoverPaise × n, d)`.
+
+| Rule | Constant | Value | Meaning |
+|---|---|---|---|
+| `zone-daily-1` | `baselineSessions` | `20` | A session's median volume: 20 prior valid sessions (FEAT) |
+| `zone-daily-1` | `baselineSpanMax` | `30` | … within the last 30 calendar sessions |
+| `zone-daily-1` | `baseVolumePct` | `200` | Base session B: 200 × vol(B) ≥ 200 × M2(B), 2.00× the median |
+| `zone-daily-1` | `closeBandParts` | `3` | B is bullish when it closes in its top third, bearish in its bottom third, edges included |
+| `zone-daily-1` | `zoneLifeSessions` | `10` | A zone is active 1 to 10 full sessions after B, until a close beyond its far edge |
+| `zone-daily-1` | `rounding` | `outward_to_month_tick` | Bounds round outward to the tick of B's month (MASTER) |
+| `gates-daily-1` | `unusualVolumePct` | `150` | G3: 200 × vol(D) ≥ 150 × M2(D), 1.50× the median |
+| `gates-daily-1` | `minMedianTradedValueRupees` | `100000000` | G2: the median traded value (close × volume) of the 20 baseline sessions is at least ₹10 crore |
+| `gates-daily-1` | `minCoveragePct` | `95` | D is sealed only when 95% of the universe's members have D's bar |
+| `gates-daily-1` | `nearLevelPct` | `2` | G5: inside the zone, or at most 2% beyond its trade-side edge |
+| `gates-daily-1` | `capPerSide` | `5` | At most five setups per side, never filled with weaker stocks |
+| `gates-daily-1` | `tieBreak` | `symbol_code_unit` | Equal ranks are ordered by symbol, by code unit |
+| `call-swing-1` | `notionalRupees` | `100000` | ₹1,00,000 per paper call |
+| `call-swing-1` | `bookRupees` | `5000000` | ₹50,00,000, the fixed accounting book of each arm |
+| `call-swing-1` | `horizonSessions` | `5` | A call exits at the close of the 5th full session after D |
+| `call-swing-1` | `flatBandPpm` | `2500` | Correct at +2,500 ppm or more, incorrect at −2,500 or less, else flat |
+| `call-swing-1` | `extendOnRepeat` | `false` | A same-side repeat never extends a hold |
+| `call-swing-1` | `closeFallback` | `next_open` | An unavailable exit close moves to the next open, then alternates |
+| `call-swing-1` | `openBasisAllowed` | `true` | A call sealed before 09:00 IST enters at the open; the open check sets it before the freeze |
+| `call-swing-1` | `openAuctionIst` | `09:00` | The pre-open auction starts |
+| `call-swing-1` | `closeAuctionIst` | `15:15` | The closing auction starts |
+| `costs-in-1` | `delivery.sttBuy` | `1/1000` | Buying calls (delivery): STT 0.1% on the buy leg |
+| `costs-in-1` | `delivery.sttSell` | `1/1000` | STT 0.1% on the sell leg |
+| `costs-in-1` | `delivery.stampBuy` | `15/100000` | Stamp duty 0.015% on the buy leg |
+| `costs-in-1` | `delivery.exchange` | `297/10000000` | Exchange charge 0.00297% on each leg |
+| `costs-in-1` | `delivery.sebi` | `1/1000000` | SEBI ₹10 per crore on each leg |
+| `costs-in-1` | `futuresShort.sttBuy` | `0/1` | Selling calls (a futures short as the proxy): no STT on the buy-back |
+| `costs-in-1` | `futuresShort.sttSell` | `5/10000` | STT 0.05% on the sell leg |
+| `costs-in-1` | `futuresShort.stampBuy` | `2/100000` | Stamp duty 0.002% on the buy leg |
+| `costs-in-1` | `futuresShort.exchange` | `173/10000000` | Exchange charge 0.00173% on each leg |
+| `costs-in-1` | `futuresShort.sebi` | `1/1000000` | SEBI ₹10 per crore on each leg |
+| `costs-in-1` | `gst` | `18/100` | GST 18% of the rounded brokerage, DP, exchange and SEBI charges |
+| `costs-in-1` | `brokeragePaise` | `0` | The user's brokerage per order, in paise, on every leg |
+| `costs-in-1` | `dpChargePaise` | `0` | The user's DP charge per scrip, in paise, on the delivery sell leg only |
 
 ## 10. Why this exists (non-normative)
 
@@ -411,19 +459,20 @@ These counts were taken from the saved 12 Oct list files by the build's read-onl
 
 ## 14. Storage and daily bars
 
-`STORAGE.md` is the user guide. Storage is private, minimal and deletable (section 11, Access and storage). The migration is `storage/migrations/001_init.sql` (schema `market_xray`); the code is in `adapters/storage/`, `adapters/supabase/`, `adapters/secrets/`, `adapters/kite/candles.js`, `adapters/kite/daily-bars.js` and `jobs/history.js`.
+`STORAGE.md` is the user guide. Storage is private, minimal and deletable (section 11, Access and storage). The migrations are `storage/migrations/001_init.sql` (schema `market_xray`) and `002_scan_calls.sql` (`call_seals`); the code is in `adapters/storage/`, `adapters/supabase/`, `adapters/secrets/`, `adapters/kite/candles.js`, `adapters/kite/daily-bars.js` and `jobs/history.js`.
 
 ### Objects
 
 | Table | Key | Holds |
 |---|---|---|
-| `schema_migrations` | `version` | The migration version, `001`. |
+| `schema_migrations` | `version` | The migration versions, `001` and `002`. |
 | `fetch_runs` | `run_id` | One row per `daily-bars` or `history` run: status, lease, source version, arguments, counts. |
 | `fetch_log` | `run_id`, `instrument_key` | One line per stock per run: mode, requested range, Kite requests, outcome, bar counts, close check, restatement. |
 | `universe_snapshots` | `snapshot_date` | The sealed universe document of each date, with its content hash. |
 | `bar_series` | `instrument_key` | One pointer per stock: current series version, fingerprint, first and last session, fetch dates. |
 | `daily_bars` | `instrument_key`, `series_version`, `session_date` | Final day candles as `price_text` (decimal text, up to 8 decimals), volume, close check, retrieval times, revision. |
 | `computed_results` | `instrument_key`, `rule_version`, `result_kind` | Cached `ComparisonResult` or counts JSON (at most 262,144 bytes), with both fingerprints and the cache key. |
+| `call_seals` | `rule_set_id`, `data_date`; unique `rule_set_id`, `prev_hash` | One write-once seal per rule set and data day (migration `002_scan_calls.sql`): the canonical text exactly as hashed, its hash, the previous seal's hash, `sealed_at`, and `inserted_at` from the database clock. A trigger refuses every update; `902_drop_scan_calls.sql` drops the table and the `002` row. |
 
 The functions `market_xray.storage_sizes()` and `market_xray.security_report()` report table sizes and grants. Every table has RLS on and no policies; only `service_role` is granted access. The local store (`--store local`) keeps the same tables as private files under `data/store/` (folders 700, files 600).
 
@@ -454,6 +503,7 @@ The functions `market_xray.storage_sizes()` and `market_xray.security_report()` 
 - `npm run secret:set -- supabase`: replaces the saved secret key at a hidden prompt (rotation only).
 - `npm run bars:fetch -- --store local|supabase [--dry-run] [--symbols A,B] [--reconcile]`: final Kite day candles for the universe, incremental and resumable; `--dry-run` and `--symbols` print the plan and write nothing.
 - `npm run history -- --store local|supabase (--symbol S | --universe) [--show S] [--counts-only] [--window-years 1|2]`: comparisons from stored bars; counts only before the rule's freeze instant.
+- `npm run scan -- --store local|supabase [--dry-run]`: the slice 5 scan of the data day, sealed into `call_seals` (section 17); `--dry-run` prints the lists and writes nothing.
 
 ### Adapter error codes
 
@@ -488,6 +538,7 @@ Every adapter message reads `<area>: <problem> (HTTP <status>, <database code>).
 | <a id="adp-kite_permission"></a>`kite_permission` | Kite refused a request for lack of permission or subscription. |
 | <a id="adp-kite_rejected"></a>`kite_rejected` | Kite refused a request parameter. |
 | <a id="adp-bad_candle"></a>`bad_candle` | A Kite candle failed validation. |
+| <a id="adp-already_sealed"></a>`already_sealed` | A seal for that rule set and data day, or on the same previous hash, is already stored. |
 
 ## 15. Slice 3 history engine
 
@@ -610,3 +661,36 @@ A record that fails its constructor keeps its `ContractError` code (for example 
 | `no_session_phase` | An observed order book has no session phase. |
 | `indicative_price_ignored` | An auction price changed without a new trade, so it did not become the Now price. |
 | `universe_outdated` | The watched universe is not for today's IST date. |
+
+## 17. Slice 5 scan and call seals
+
+`CALL_LEDGER_SPEC.md` §3.1-3.2 is the design record, cut to the launch scope in `../NEXT_SESSION.md`, which wins where the two differ. The scan is pure (PORT); the job reads the store, seals and makes no Kite call (SCAN, SEAL). The ledger, the replay and the Calls tab are not built yet.
+
+| Module | Role |
+|---|---|
+| `src/rule-sets.js`, `src/costs.js` | `RULE_SET` and `COSTS` (section 9) |
+| `src/scan.js` | `scanDay` and `dataDay` |
+| `src/canonical.js` | `canonicalJson` |
+| `jobs/scan.js` | `npm run scan -- --store local\|supabase [--dry-run]` |
+
+Gates, in order. Each stock and side records its first failing gate; G1-G3 and G6 apply to both sides of a stock.
+
+| Gate | Pass condition | Reason on fail |
+|---|---|---|
+| G1 coverage | D's final bar exists, its close does not differ and it is not missing in source; 20 baseline sessions lie within the last 30; the stored series matches its fingerprint | `coverage`, `stock_error` |
+| G2 tradability | The two middle traded values of the 20 baseline sessions sum to at least ₹20,00,00,000 | `illiquid` |
+| G3 unusual volume | 200 × vol(D) ≥ 150 × M2(D) | `volume` |
+| G4 active zone | The most recent active zone of the side's direction (bullish for buying, bearish for selling); the tick of its base month is resolved before the zone is chosen | `no_zone`, `tick_unknown` |
+| G5 near the level | Buying: low ≤ close and 100 × close ≤ 102 × high. Selling: close ≤ high and 100 × close ≥ 98 × low | `not_near_level` |
+| G6 conflict | A stock passing G1-G5 on both sides is excluded on both | `conflicting_zones` |
+
+A base session B is a full session 1 to 10 full sessions before D whose volume is at least 2.00× its own median, with high above low and the close in its top third (bullish, zone `[low, close]`) or bottom third (bearish, zone `[close, high]`). The zone's bounds round outward to the tick of B's month, and it stays active until a full session's close after B lies strictly beyond its far edge. Confirmed short sessions are never D, never a base and never counted. Passing stocks rank per side by vol(D) / M2(D), compared by cross-multiplying in BigInt, with ties by symbol. The first five are `shortlisted` and the rest are `outside_shortlist`, each with its rank.
+
+**Seal.** `jobs/scan.js` builds `{dataDate, sealedAt, ruleSetId, constantsHash, universeDate, coverage: {members, withBar}, buying, selling, reasons, prevHash}`. Each call holds `rank`, `symbol`, `zoneLow`, `zoneHigh`, `baseDate`, `zoneDay`, `close` and `volumeRatioHundredths`; `reasons` holds every member's `{reason, rank?}` for each side. The stored `seal_json` is `canonicalJson(seal)`, and `hash` is SHA-256 of `seal_json` followed by `prevHash`, the previous seal's hash of the same rule set (64 zeros for the first). The job does the following:
+- D is the latest full session whose bars are final.
+- The universe is D's snapshot, or the latest one at most 3 days older.
+- Ticks come from the saved lists in `data/kite`; a member that no list of D's month holds reads `tick_unknown`, and a missing month is warned about.
+- It stops below 95% coverage, telling you to run `bars:fetch -- --reconcile`.
+- An already sealed day is printed and the job exits 0.
+- It never seals before the freeze, after a constants change, or a day older than the rule set's latest seal.
+- `--dry-run` writes nothing and works before the freeze.

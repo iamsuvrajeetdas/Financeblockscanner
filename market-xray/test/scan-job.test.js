@@ -1,0 +1,153 @@
+import './_support/no-network.js';
+// Canonical JSON, the seal hash and npm run scan (jobs/scan.js) on a local store of the
+// synthetic universe: dry runs, the freeze refusal, sealing and the chain, an already
+// sealed day, coverage, the universe of D and ticks from the saved lists.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { canonicalJson } from '../src/canonical.js';
+import { RULE_SET } from '../src/rule-sets.js';
+import { makeLocalStore } from '../adapters/storage/local-store.js';
+import { universeRowFor, barsFingerprint } from '../adapters/kite/daily-bars.js';
+import { writeListFiles } from '../adapters/kite/files.js';
+import { GENESIS_HASH, main, parseScanArgs, ruleSetIdentity, sealHash } from '../jobs/scan.js';
+import { MEMBERS, SESSIONS, memberRows, makeClock, syntheticUniverse } from './_support/fake-kite.js';
+import { NSE_ROWS, NFO_ROWS, csvOf } from './_support/kite-lists.js';
+import { testTempDir } from './_support/no-network.js';
+
+const RUN = '00000000-0000-4000-8000-000000000001';
+const FROZEN = Object.freeze({ ...RULE_SET, frozenAt: '2026-10-01T00:00:00+05:30', constantsHash: ruleSetIdentity().constantsHash });
+const GOLDEN = {
+  dataDate: '2026-10-05', sealedAt: '2026-10-06T03:22:00.000Z', ruleSetId: 'rs-0123456789ab', constantsHash: 'c'.repeat(64), universeDate: '2026-10-05',
+  coverage: { members: 2, withBar: 2 },
+  buying: [{ rank: 1, symbol: 'HINDALCO', zoneLow: '690.00', zoneHigh: '701.20', baseDate: '2026-09-30', zoneDay: 3, close: '700.00', volumeRatioHundredths: 215 }],
+  selling: [],
+  reasons: { HINDALCO: { buying: { reason: 'shortlisted', rank: 1 }, selling: { reason: 'no_zone' } }, 'M&M': { buying: { reason: 'illiquid' }, selling: { reason: 'illiquid' } } },
+  prevHash: GENESIS_HASH,
+};
+
+/** SYNA's rows with a bullish base on 07 Oct (zone 880.00–889.00) under its 886.00 close of 12 Oct. */
+function rowsOf(k, sessions) {
+  return memberRows(k, sessions).map((r) => {
+    if (MEMBERS[k].symbol !== 'SYNA') return r;
+    if (r.date === '2026-10-07') return { ...r, open: '881.00', high: '890.00', low: '880.00', close: '889.00', volume: 10000000 };
+    if (r.date === '2026-10-08') return { ...r, open: '889.00', high: '892.00', low: '885.00', close: '890.00' };
+    return r;
+  });
+}
+
+/** Write every member's bars through `through` (none of D for the members in `gaps`), as bars:fetch leaves them. */
+async function fetchThrough(store, through, version, { gaps = [] } = {}) {
+  const fetchedAt = `${through === '2026-10-12' ? '2026-10-13' : '2026-10-14'}T08:30:00+05:30`;
+  for (const [k, m] of MEMBERS.entries()) {
+    const sessions = SESSIONS.filter((d) => d >= '2023-10-12' && d <= through && !(gaps.includes(m.symbol) && d === through));
+    const bars = rowsOf(k, sessions).map((r) => ({ sessionDate: r.date, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume, closeCheck: 'unchecked',
+      missingInSourceSince: null, revision: 1, firstRetrievedAt: fetchedAt, retrievedAt: fetchedAt, runId: RUN, provenance: 'synthetic' }));
+    await store.replaceSeries({ bars, state: {
+      instrumentKey: `NSE:EQ:${m.symbol}:EQ`, symbol: m.symbol, instrumentToken: m.token, currentVersion: version, fingerprint: barsFingerprint(bars),
+      firstSession: bars[0].sessionDate, lastSession: bars.at(-1).sessionDate, fetchedThrough: through, fetchedAt, lastReconcileAt: fetchedAt, lastRunId: RUN,
+      lastOutcome: 'ok', provenance: 'synthetic' } });
+  }
+}
+
+/** A local store of the synthetic universe of 12 Oct with bars through 12 Oct, and the 12 Oct instrument lists in a kite folder. */
+async function seeded({ at = '2026-10-13T09:00:00+05:30', universes = ['2026-10-12'], gaps = [] } = {}) {
+  const clock = makeClock(at);
+  const store = makeLocalStore({ dir: testTempDir('scan-'), now: clock.now });
+  for (const date of universes) await store.putUniverseSnapshot(universeRowFor(syntheticUniverse(date), 'synthetic'));
+  await fetchThrough(store, '2026-10-12', 1, { gaps });
+  const kiteDir = testTempDir('kite-');
+  for (const [exchange, rows] of [['NSE', NSE_ROWS], ['NFO', NFO_ROWS]]) writeListFiles({ dir: kiteDir, exchange, text: csvOf(rows), retrievedAt: '2026-10-12T20:15:00+05:30' });
+  const lines = [];
+  const run = (argv, over = {}) => main({ argv, env: {}, print: (l) => lines.push(l), now: clock.now, store, kiteDir, ...over });
+  return { clock, store, lines, run, kiteDir };
+}
+
+test('SEAL-1 canonical JSON sorts keys by code unit, writes no whitespace and refuses what JSON cannot hold exactly', () => {
+  assert.equal(canonicalJson({ b: [1, 'x', null, true], a: { 'é': '₹ "q"', Z: false } }), '{"a":{"Z":false,"é":"₹ \\"q\\""},"b":[1,"x",null,true]}');
+  for (const bad of [0.5, 1e21, Number.NaN, undefined, 10n, () => 1, { a: undefined }]) assert.throws(() => canonicalJson(bad), (e) => e.code === 'bad_type', String(bad));
+});
+
+test('SEAL-2 golden vector: the canonical text of a seal and SHA-256 of that text followed by the previous hash', () => {
+  const text = canonicalJson(GOLDEN);
+  assert.equal(text, '{"buying":[{"baseDate":"2026-09-30","close":"700.00","rank":1,"symbol":"HINDALCO","volumeRatioHundredths":215,"zoneDay":3,"zoneHigh":"701.20",'
+    + '"zoneLow":"690.00"}],"constantsHash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","coverage":{"members":2,"withBar":2},"dataDate":"2026-10-05",'
+    + '"prevHash":"0000000000000000000000000000000000000000000000000000000000000000","reasons":{"HINDALCO":{"buying":{"rank":1,"reason":"shortlisted"},'
+    + '"selling":{"reason":"no_zone"}},"M&M":{"buying":{"reason":"illiquid"},"selling":{"reason":"illiquid"}}},"ruleSetId":"rs-0123456789ab",'
+    + '"sealedAt":"2026-10-06T03:22:00.000Z","selling":[],"universeDate":"2026-10-05"}');
+  assert.equal(sealHash(text, GOLDEN.prevHash), '1763a383f935ee3de6d664c24c9931d6ffa478f24adbb9e325c9afef4877c6c8');
+  assert.match(ruleSetIdentity().ruleSetId, /^rs-[0-9a-f]{12}$/);
+  assert.equal(ruleSetIdentity().ruleSetId, `rs-${ruleSetIdentity().constantsHash.slice(0, 12)}`);
+});
+
+test('SEAL-3 npm run scan: a dry run prints the lists and writes nothing; an unfrozen or changed rule set seals nothing', async () => {
+  assert.deepEqual(parseScanArgs(['--', '--store', 'local', '--dry-run']), { store: 'local', dryRun: true });
+  assert.throws(() => parseScanArgs(['--store']), (e) => e.code === 'config_invalid');
+  assert.throws(() => parseScanArgs(['--date', '2026-10-12']), (e) => e.code === 'config_invalid');
+  const w = await seeded();
+  const dry = await w.run(['--dry-run']);
+  assert.equal(dry.ok, true, w.lines.join('\n'));
+  assert.deepEqual(dry.seal.buying, [{ rank: 1, symbol: 'SYNA', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886.00',
+    volumeRatioHundredths: dry.seal.buying[0].volumeRatioHundredths }], 'the zone rounds to SYNA\'s 0.05 tick from the saved list');
+  assert.deepEqual([dry.seal.dataDate, dry.seal.universeDate, dry.seal.coverage], ['2026-10-12', '2026-10-12', { members: 4, withBar: 4 }]);
+  assert.ok(w.lines.includes(`Rule set ${ruleSetIdentity().ruleSetId} · constants ${ruleSetIdentity().constantsHash} · dry run, nothing written · rule set is not frozen`));
+  assert.ok(w.lines.some((l) => /^ {2}1 SYNA · zone ₹880\.00–₹889\.00 · base 07 Oct 2026, zone day 3 · close ₹886\.00 · volume \d+\.\d\d× the 20-session median$/.test(l)));
+  assert.ok(w.lines.some((l) => l.startsWith('Gates buying · shortlisted 1 · ')));
+  assert.deepEqual(await w.store.getSeals({ ruleSetId: ruleSetIdentity().ruleSetId }), []);
+  assert.deepEqual((await w.store.status()).counts.call_seals, 0);
+
+  w.lines.length = 0;
+  assert.deepEqual(await w.run([]), { ok: false, sealed: false });
+  assert.match(w.lines[0], /^Rule set rs-[0-9a-f]{12} is not frozen: nothing is sealed\./);
+  const changed = { ...FROZEN, constants: { ...FROZEN.constants, 'gates-daily-1': { ...FROZEN.constants['gates-daily-1'], capPerSide: 6 } } };
+  assert.deepEqual(await w.run([], { ruleSet: changed }), { ok: false, sealed: false });
+  assert.match(w.lines.at(-1), /no longer matches its pinned hash/);
+  assert.equal((await w.store.status()).counts.call_seals, 0);
+
+  w.lines.length = 0;
+  const unlisted = await w.run(['--dry-run'], { kiteDir: testTempDir('kite-empty-') });
+  assert.match(w.lines[0], /^Warning: no instrument list of 2026-10 in .*every zone reads tick_unknown/);
+  assert.deepEqual([unlisted.seal.buying, unlisted.seal.reasons.SYNA.buying], [[], { reason: 'tick_unknown' }]);
+});
+
+test('SEAL-4 a frozen rule set seals D once, prints an already sealed day, and chains the next day to it', async () => {
+  const w = await seeded();
+  const { ruleSetId } = ruleSetIdentity();
+  const first = await w.run([], { ruleSet: FROZEN });
+  assert.equal(first.sealed, true, w.lines.join('\n'));
+  const [s1] = await w.store.getSeals({ ruleSetId });
+  assert.deepEqual([s1.dataDate, s1.prevHash, s1.hash, s1.sealedAt], ['2026-10-12', GENESIS_HASH, first.hash, '2026-10-13T03:30:00.000Z']);
+  assert.equal(sealHash(s1.sealJson, s1.prevHash), s1.hash);
+  assert.equal(s1.sealJson, canonicalJson(JSON.parse(s1.sealJson)));
+  assert.deepEqual(JSON.parse(s1.sealJson), first.seal);
+  assert.match(w.lines.at(-1), /^Gates selling · /);
+  assert.ok(w.lines.includes(`Rule set ${ruleSetId} · constants ${FROZEN.constantsHash} · sealed · hash ${first.hash} · previous ${GENESIS_HASH}`));
+
+  w.lines.length = 0;
+  w.clock.set('2026-10-13T11:00:00+05:30');
+  assert.deepEqual(await w.run([], { ruleSet: FROZEN }), { ok: true, sealed: false, alreadySealed: true });
+  assert.ok(w.lines.includes(`Rule set ${ruleSetId} · constants ${FROZEN.constantsHash} · already sealed at 2026-10-13T03:30:00.000Z · hash ${first.hash}`));
+  assert.equal((await w.store.getSeals({ ruleSetId })).length, 1);
+
+  await fetchThrough(w.store, '2026-10-13', 2);
+  w.clock.set('2026-10-14T09:00:00+05:30');
+  const second = await w.run([], { ruleSet: FROZEN });
+  assert.equal(second.sealed, true, w.lines.join('\n'));
+  const seals = await w.store.getSeals({ ruleSetId });
+  assert.deepEqual(seals.map((s) => [s.dataDate, s.prevHash]), [['2026-10-12', GENESIS_HASH], ['2026-10-13', s1.hash]]);
+  assert.equal(sealHash(seals[1].sealJson, s1.hash), seals[1].hash);
+  assert.equal(JSON.parse(seals[1].sealJson).universeDate, '2026-10-12', 'a universe at most 3 days older than D');
+});
+
+test('SEAL-5 coverage below 95% stops the scan; the universe is D\'s own snapshot, never a newer one, and never more than 3 days older', async () => {
+  const gap = await seeded({ gaps: ['SYNM'] });
+  assert.deepEqual(await gap.run(['--dry-run']), { ok: false, sealed: false });
+  assert.equal(gap.lines.at(-1), 'Coverage 3/4 for 12 Oct 2026 is below 95%: run npm run bars:fetch -- --store local --reconcile, then scan again.');
+
+  const newer = await seeded({ universes: ['2026-10-12', '2026-10-13'] });
+  const dry = await newer.run(['--dry-run']);
+  assert.equal(dry.seal.universeDate, '2026-10-12', newer.lines.join('\n'));
+
+  const stale = await seeded({ at: '2026-10-13T09:00:00+05:30', universes: ['2026-10-08'] });
+  assert.deepEqual(await stale.run(['--dry-run']), { ok: false, sealed: false });
+  assert.equal(stale.lines.at(-1), 'universe-2026-10-08 is neither 2026-10-12\'s snapshot nor one at most 3 days older: run npm run bars:fetch -- --store local, then scan again.');
+});

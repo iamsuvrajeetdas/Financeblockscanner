@@ -5,7 +5,8 @@
 // unreadable file is an error (store_corrupt), never an empty store.
 //
 // Layout under <dir>: VERSION, lock-<job>.json, runs.json, fetch-log/<date>-<runId>.json,
-// universe/<date>.json, series.json, bars/<key>/v<version>.json, results/<key>.json
+// universe/<date>.json, series.json, bars/<key>/v<version>.json, results/<key>.json,
+// seals/<ruleSetId>_<dataDate>.json (write-once, like the call_seals rows)
 // A folder without VERSION is not a store: it counts as empty and purgeAll leaves
 // it alone. purgeAll deletes only the names above (and their crash leftovers).
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -17,9 +18,10 @@ import { istDate, parseDate } from '../../src/time.js';
 import { AdapterError } from '../errors.js';
 import { MIGRATION_VERSION, TABLES } from './schema.js';
 import {
-  barToRow, checkInclude, checkInstrumentKey, checkResultKey, checkVersion, cutoffInstant, duplicateSnapshot, finishFields, isInstrumentKey, logToRow,
-  makeCachedResult, makeRun, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun, rowToSeries,
-  rowToUniverse, runToRow, runningRun, sameUniverse, seriesConflict, seriesToRow, storeLocked, storedBars, toInstant, universeToRow, unknownRun,
+  alreadySealed, barToRow, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
+  isInstrumentKey, logToRow, makeCachedResult, makeRun, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun,
+  rowToSeal, rowToSeries, rowToUniverse, runToRow, runningRun, sameUniverse, sealToRow, seriesConflict, seriesToRow, storeLocked, storedBars, toInstant,
+  universeToRow, unknownRun,
 } from './rows.js';
 
 export const LOCAL_STORE_VERSION = '1';
@@ -37,6 +39,7 @@ const NAMED = Object.freeze({
   resultFile: new RegExp(`^(.+)\\.json${TMP}$`),
   universeFile: new RegExp(`^${DATE_TEXT}\\.json${TMP}$`),
   fetchLogFile: new RegExp(`^${DATE_TEXT}-${UUID_TEXT}\\.json${TMP}$`),
+  sealFile: new RegExp(`^rs-[0-9a-f]{12}_${DATE_TEXT}\\.json${TMP}$`),
 });
 
 /** True when a folder or file name is encodeURIComponent of an instrument key, as the store writes it. */
@@ -442,6 +445,34 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
     return { written: 1 };
   }
 
+  // ---------- call seals ----------
+
+  const SEAL_FILE = new RegExp(`^(rs-[0-9a-f]{12})_${DATE_TEXT}\\.json$`);
+
+  function readSeals(ruleSetId) {
+    return list('seals').filter((n) => SEAL_FILE.exec(n)?.[1] === ruleSetId).map((n) => {
+      try {
+        return rowToSeal(readJson(`seals/${n}`, null));
+      } catch (error) {
+        if (error instanceof ContractError) throw corrupt(`seals/${n}`, `fails its check (${error.code})`);
+        throw error;
+      }
+    });
+  }
+
+  async function putSeal(input) {
+    const row = sealToRow(input);
+    ensureVersion();
+    // The same two keys as call_seals: (rule set, data day) and (rule set, previous hash).
+    if (readSeals(row.rule_set_id).some((s) => s.dataDate === row.data_date || s.prevHash === row.prev_hash)) throw alreadySealed(row.rule_set_id, row.data_date);
+    writeJson(`seals/${row.rule_set_id}_${row.data_date}.json`, { ...row, inserted_at: new Date(now()).toISOString() });
+    return { written: 1 };
+  }
+
+  async function getSeals({ ruleSetId } = /** @type {any} */ ({})) {
+    return readSeals(checkRuleSetId(ruleSetId));
+  }
+
   // ---------- maintenance ----------
 
   async function prune({ universeBefore, runsBefore } = {}) {
@@ -489,6 +520,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
     }
     counts.computed_results = list('results').filter((n) => n.endsWith('.json') && isKeyFolder(n.slice(0, -'.json'.length)))
       .reduce((n, name) => n + readRows(`results/${name}`, rowToResult).length, 0);
+    counts.call_seals = list('seals').filter((n) => NAMED.sealFile.test(n)).length;
     return counts;
   }
 
@@ -529,7 +561,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
    */
   async function purgeAll({ confirm } = /** @type {any} */ ({})) {
     if (confirm !== 'delete-all') throw new TypeError("purgeAll needs { confirm: 'delete-all' }");
-    const out = { computed_results: 0, daily_bars: 0, bar_series: 0, universe_snapshots: 0, fetch_log: 0, fetch_runs: 0 };
+    const out = { call_seals: 0, computed_results: 0, daily_bars: 0, bar_series: 0, universe_snapshots: 0, fetch_log: 0, fetch_runs: 0 };
     if (!isStore()) return out;
     const nowIso = new Date(now()).toISOString();
     for (const job of ['daily-bars', 'history']) {
@@ -545,6 +577,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
     removeNamed('results', (n) => { const m = NAMED.resultFile.exec(n); return m !== null && isKeyFolder(m[1]); });
     removeNamed('universe', (n) => NAMED.universeFile.test(n));
     removeNamed('fetch-log', (n) => NAMED.fetchLogFile.test(n));
+    removeNamed('seals', (n) => NAMED.sealFile.test(n));
     for (const name of readdirSync(root)) if (NAMED.rootFile.test(name) && lstatSync(abs(name)).isFile()) rmSync(abs(name), { force: true });
     return out;
   }
@@ -552,6 +585,6 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
   return Object.freeze({
     kind: 'local', where, warnings: Object.freeze([]), dir: root,
     ready, beginRun, renewLease, finishRun, getRun, putUniverseSnapshot, getUniverseSnapshot, getSeriesStates, getBars, appendBars, replaceSeries,
-    markBars, putFetchLog, getFetchLog, getResult, putResult, prune, status, securityReport, latestBarSession, purgeAll,
+    markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, prune, status, securityReport, latestBarSession, purgeAll,
   });
 }

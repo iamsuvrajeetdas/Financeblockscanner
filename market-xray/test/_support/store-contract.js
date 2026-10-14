@@ -80,6 +80,14 @@ export function runInput(runId, job = 'daily-bars', clock = makeClock(), over = 
 }
 
 /** Assert a promise rejects with an AdapterError or ContractError of `code`. */
+/** A call seal for `date` on `prevHash`; the hash is `fill` repeated. */
+export function sealInput(date, prevHash, fill, over = {}) {
+  return {
+    ruleSetId: 'rs-0123456789ab', dataDate: date, sealJson: `{"dataDate":"${date}","note":"₹ \\"exact\\" text"}`, hash: fill.repeat(64), prevHash,
+    sealedAt: '2026-10-13T03:00:00.000Z', ...over,
+  };
+}
+
 export async function rejectsCode(promise, code, message) {
   await assert.rejects(promise, (error) => {
     assert.equal(error?.code, code, `${message ?? 'expected'} ${code}, got ${error?.code}: ${error?.message}`);
@@ -91,15 +99,15 @@ const sortedBars = (inputs) => inputs.map((b) => makeStoredBar(b)).sort((a, b) =
 
 /** STORE-8: the HistoryStore conformance suite. */
 export async function runContract(t, makeStore) {
-  await t.test('ready reports migration 001 and status starts empty', async () => {
+  await t.test('ready reports migration 002 and status starts empty', async () => {
     const { store } = await makeStore({ clock: makeClock() });
-    assert.deepEqual(await store.ready(), { migration: '001' });
+    assert.deepEqual(await store.ready(), { migration: '002' });
     const status = await store.status();
     assert.equal(status.kind, store.kind);
     assert.equal(typeof store.where, 'string');
-    assert.equal(status.migration, '001');
+    assert.equal(status.migration, '002');
     assert.equal(status.lastRun, null);
-    for (const [table, n] of Object.entries(status.counts)) assert.equal(n, table === 'schema_migrations' ? 1 : 0, table);
+    for (const [table, n] of Object.entries(status.counts)) if (table !== 'schema_migrations') assert.equal(n, 0, table);
     assert.equal(await store.latestBarSession(), null);
   });
 
@@ -328,11 +336,31 @@ export async function runContract(t, makeStore) {
     await rejectsCode(store.beginRun({}), 'missing_field');
   });
 
+  await t.test('seals are write-once: a second seal for the day, or on the same previous hash, is already_sealed; getSeals reads them in day order', async () => {
+    const clock = makeClock('2026-10-13T03:00:05.000Z');
+    const { store } = await makeStore({ clock });
+    const first = sealInput('2026-10-12', '0'.repeat(64), 'a');
+    const second = sealInput('2026-10-13', first.hash, 'b', { sealedAt: '2026-10-14T03:00:00.000Z' });
+    assert.deepEqual(await store.putSeal(second), { written: 1 });
+    clock.advance(MIN);
+    assert.deepEqual(await store.putSeal(first), { written: 1 });
+    const seals = await store.getSeals({ ruleSetId: 'rs-0123456789ab' });
+    assert.deepEqual(seals, [{ ...first, insertedAt: '2026-10-13T03:01:05.000Z' }, { ...second, insertedAt: '2026-10-13T03:00:05.000Z' }],
+      'the exact text comes back, with the store\'s insert time');
+    await rejectsCode(store.putSeal({ ...first, hash: 'c'.repeat(64), prevHash: 'd'.repeat(64) }), 'already_sealed', 'the same data day');
+    await rejectsCode(store.putSeal(sealInput('2026-10-14', '0'.repeat(64), 'e')), 'already_sealed', 'a fork on the same previous hash');
+    assert.deepEqual(await store.getSeals({ ruleSetId: 'rs-ba9876543210' }), []);
+    await rejectsCode(store.getSeals({ ruleSetId: 'rs-XYZ' }), 'bad_type', 'a bad rule set id, before any read');
+    await rejectsCode(store.putSeal({ ...sealInput('2026-10-15', 'f'.repeat(64), '1'), sealJson: '[]' }), 'bad_type', 'a seal that is not object text');
+    assert.equal((await store.status()).counts.call_seals, 2);
+  });
+
   await t.test('purgeAll empties every table except schema_migrations', async () => {
     const clock = makeClock();
     const { store } = await makeStore({ clock });
     const bars = barsFor(weekdays('2026-09-01', 4));
     await store.replaceSeries({ state: stateFor('HINDALCO', bars), bars });
+    await store.putSeal(sealInput('2026-10-12', '0'.repeat(64), 'a'));
     await store.putUniverseSnapshot(universeInput('2026-10-09'));
     await store.putResult(resultInput('HINDALCO'));
     await store.beginRun(runInput(RUN_1, 'daily-bars', clock));
@@ -340,8 +368,8 @@ export async function runContract(t, makeStore) {
     await store.finishRun({ runId: RUN_1, status: 'ok' });
     await assert.rejects(store.purgeAll({ confirm: 'yes' }), TypeError);
     const deleted = await store.purgeAll({ confirm: 'delete-all' });
-    assert.deepEqual(deleted, { computed_results: 1, daily_bars: 4, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 1 });
-    for (const [table, n] of Object.entries((await store.status()).counts)) assert.equal(n, table === 'schema_migrations' ? 1 : 0, table);
+    assert.deepEqual(deleted, { call_seals: 1, computed_results: 1, daily_bars: 4, bar_series: 1, universe_snapshots: 1, fetch_log: 1, fetch_runs: 1 });
+    for (const [table, n] of Object.entries((await store.status()).counts)) if (table !== 'schema_migrations') assert.equal(n, 0, table);
   });
 }
 

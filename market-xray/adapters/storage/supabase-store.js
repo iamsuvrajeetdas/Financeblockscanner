@@ -7,9 +7,10 @@ import { istDate, parseDate } from '../../src/time.js';
 import { AdapterError } from '../errors.js';
 import { MIGRATION_VERSION, SCHEMA, TABLES } from './schema.js';
 import {
-  barToRow, checkInclude, checkInstrumentKey, checkResultKey, checkVersion, cutoffInstant, duplicateSnapshot, finishFields, logToRow, makeCachedResult,
-  makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun, rowToSeries, rowToUniverse,
-  runToRow, runningRun, sameUniverse, seriesConflict, seriesToRow, storeLocked, storedBars, summarizeSizes, toInstant, universeToRow, unknownRun,
+  alreadySealed, barToRow, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
+  logToRow, makeCachedResult, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun, rowToSeal, rowToSeries,
+  rowToUniverse, runToRow, runningRun, sameUniverse, sealToRow, seriesConflict, seriesToRow, storeLocked, storedBars, summarizeSizes, toInstant, universeToRow,
+  unknownRun,
 } from './rows.js';
 import { IN_LIST_MAX } from '../supabase/postgrest.js';
 
@@ -32,7 +33,7 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
     if (latest !== MIGRATION_VERSION) {
       throw new AdapterError({
         code: 'migration_mismatch', area: 'Supabase schema_migrations', problem: `the database is at migration ${latest ?? 'none'}; the code expects ${MIGRATION_VERSION}`,
-        hint: 'Apply storage/migrations/001_init.sql in the Supabase SQL editor (see STORAGE.md).',
+        hint: `Apply the storage/migrations files up to ${MIGRATION_VERSION} in the Supabase SQL editor, or run code that matches the database (see STORAGE.md).`,
       });
     }
     return { migration: MIGRATION_VERSION };
@@ -249,6 +250,23 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
     return { written: 1 };
   }
 
+  async function putSeal(input) {
+    const row = sealToRow(input);
+    try {
+      await client.insert('call_seals', [row], { columns: Object.keys(row) });
+    } catch (error) {
+      // The primary key (rule set, data day) or the unique (rule set, previous hash).
+      if (error instanceof AdapterError && error.pgCode === '23505') throw alreadySealed(row.rule_set_id, row.data_date);
+      throw error;
+    }
+    return { written: 1 };
+  }
+
+  async function getSeals({ ruleSetId } = /** @type {any} */ ({})) {
+    const rows = await client.selectAll('call_seals', { filters: [eq('rule_set_id', checkRuleSetId(ruleSetId))], order: 'data_date.asc' });
+    return rows.map(rowToSeal);
+  }
+
   async function prune({ universeBefore, runsBefore } = {}) {
     let universe = 0;
     let runs = 0;
@@ -294,6 +312,7 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
     if (live.length > 0) throw storeLocked(live[0].job, live[0]);
     const year = Number(istDate(now()).slice(0, 4));
     const out = {};
+    out.call_seals = (await client.remove('call_seals', { filters: [{ column: 'data_date', op: 'gte', value: '1900-01-01' }] })).deleted;
     out.computed_results = (await client.remove('computed_results', { filters: [{ column: 'as_of_date', op: 'gte', value: '1900-01-01' }] })).deleted;
     let bars = 0;
     for (let y = year - 10; y <= year; y += 1) {
@@ -313,6 +332,6 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
   return Object.freeze({
     kind: 'supabase', where, warnings: frozenWarnings,
     ready, beginRun, renewLease, finishRun, getRun, putUniverseSnapshot, getUniverseSnapshot, getSeriesStates, getBars, appendBars, replaceSeries,
-    markBars, putFetchLog, getFetchLog, getResult, putResult, prune, status, securityReport, latestBarSession, purgeAll,
+    markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, prune, status, securityReport, latestBarSession, purgeAll,
   });
 }

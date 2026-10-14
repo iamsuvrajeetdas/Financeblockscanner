@@ -1,5 +1,5 @@
 // Value constructors for stored rows, and converters between camelCase values
-// and the snake_case rows of migration 001. Every constructor mirrors the SQL
+// and the snake_case rows of migrations 001 and 002. Every constructor mirrors the SQL
 // checks, throws ContractError with an existing code, and returns a frozen
 // value with instants in one canonical form (UTC, milliseconds, 'Z'), so the
 // local store and Supabase return identical values. jsonb values are copied
@@ -374,6 +374,56 @@ export function makeCachedResult(input) {
   const computedAt = instantField(kind, 'computedAt', input.computedAt);
   const provenance = oneOf(kind, 'provenance', input.provenance, PROVENANCES);
   return deepFreeze({ instrumentKey, ruleVersion, resultKind, asOfDate, referenceDate, seriesFingerprint, calendarFingerprint, cacheKey, engineVersion, result, computedAt, provenance });
+}
+
+// ---------- CallSeal ----------
+
+const RULE_SET_ID = /^rs-[0-9a-f]{12}$/;
+
+/** A rule set id: 'rs-' and the first 12 hex characters of its constants hash. */
+export function checkRuleSetId(value, kind = 'Store') {
+  return pattern(kind, 'ruleSetId', value, RULE_SET_ID, "'rs-' and 12 lower-case hex characters");
+}
+
+/**
+ * One write-once call seal: the canonical seal text exactly as hashed, its SHA-256 and the
+ * previous seal's hash. insertedAt is set by the store when the seal is written.
+ */
+export function makeSeal(input) {
+  const kind = 'CallSeal';
+  checkShape(kind, input, ['ruleSetId', 'dataDate', 'sealJson', 'hash', 'prevHash', 'sealedAt'], ['insertedAt']);
+  if (typeof input.sealJson !== 'string' || !input.sealJson.startsWith('{')) {
+    throw fail(kind, 'sealJson', 'bad_type', 'seal is not the text of a JSON object', typeof input.sealJson, 'canonical JSON text', 'Store the exact text the hash was computed over.');
+  }
+  const hex = '64 lower-case hex characters (SHA-256)';
+  return deepFreeze({
+    ruleSetId: checkRuleSetId(input.ruleSetId, kind), dataDate: dateField(kind, 'dataDate', input.dataDate), sealJson: input.sealJson,
+    hash: pattern(kind, 'hash', input.hash, CONTENT_HASH, hex), prevHash: pattern(kind, 'prevHash', input.prevHash, CONTENT_HASH, hex),
+    sealedAt: instantField(kind, 'sealedAt', input.sealedAt),
+    insertedAt: input.insertedAt === undefined || input.insertedAt === null ? null : instantField(kind, 'insertedAt', input.insertedAt),
+  });
+}
+
+/** A seal as a call_seals row, without inserted_at, which the database sets. */
+export function sealToRow(input) {
+  const s = makeSeal(input);
+  return { rule_set_id: s.ruleSetId, data_date: s.dataDate, seal_json: s.sealJson, hash: s.hash, prev_hash: s.prevHash, sealed_at: s.sealedAt };
+}
+
+export function rowToSeal(row) {
+  const kind = 'CallSeal';
+  rowShape(kind, 'call_seals', row);
+  return makeSeal({
+    ruleSetId: row.rule_set_id, dataDate: row.data_date, sealJson: row.seal_json, hash: row.hash, prevHash: row.prev_hash,
+    sealedAt: canonicalInstant(row.sealed_at, { kind, field: 'sealed_at' }), insertedAt: canonicalInstant(row.inserted_at, { kind, field: 'inserted_at' }),
+  });
+}
+
+export function alreadySealed(ruleSetId, dataDate) {
+  return new AdapterError({
+    code: 'already_sealed', area: 'storage', problem: `rule set ${ruleSetId} already has a seal for ${dataDate}, or one on the same previous hash`,
+    hint: 'A seal is write-once; npm run scan prints the stored one.',
+  });
 }
 
 // ---------- Runs ----------

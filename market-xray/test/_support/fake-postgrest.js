@@ -4,7 +4,9 @@
 // optional page cap; POST insert and upsert (on_conflict, columns, Prefer);
 // PATCH and DELETE with counts; and rpc storage_sizes and security_report. It
 // enforces primary keys, the partial unique index fetch_runs_one_running (409
-// 23505), the fetch_log foreign key with its cascade and the price_text domain,
+// 23505), the unique (rule_set_id, prev_hash) of call_seals and its write-once
+// trigger (inserted_at from `now`, no update), the fetch_log foreign key with its
+// cascade and the price_text domain,
 // prints timestamps the way PostgreSQL does (+00:00, trimmed fraction) and
 // orders jsonb keys like jsonb. Every request is recorded (method, URL, headers,
 // body and the fetch redirect mode); errors can be injected per call.
@@ -169,10 +171,10 @@ const keyOf = (table, row) => JSON.stringify(TABLES[table].key.map((k) => row[k]
 
 /**
  * @param {{ url?: string, secret?: string, publishable?: string, anon?: 'blocked'|'open', pageCap?: number | null,
- *   securityRows?: object[], sizeRows?: object[] | null, migrations?: string[] }} [options]
+ *   securityRows?: object[], sizeRows?: object[] | null, migrations?: string[], now?: () => number }} [options]
  */
 export function makeFakePostgrest({ url = SUPABASE_URL_FIXED, secret = FAKE_SECRET, publishable = FAKE_PUBLISHABLE, anon = 'blocked', pageCap = null,
-  securityRows = defaultSecurityRows(), sizeRows = null, migrations = ['001'] } = {}) {
+  securityRows = defaultSecurityRows(), sizeRows = null, migrations = ['001', '002'], now = () => Date.parse('2026-10-12T15:00:00Z') } = {}) {
   const tables = Object.fromEntries(Object.keys(TABLES).map((t) => [t, []]));
   for (const version of migrations) tables.schema_migrations.push({ version, applied_at: pgTimestamp('2026-10-12T15:00:00Z') });
   const requests = [];
@@ -203,6 +205,7 @@ export function makeFakePostgrest({ url = SUPABASE_URL_FIXED, secret = FAKE_SECR
     for (const column of all) {
       let value = columns.includes(column) && Object.hasOwn(input, column) ? input[column] : null;
       if (value === null && column === 'applied_at') value = '2026-10-12T15:00:00Z';
+      if (column === 'inserted_at') value = new Date(now()).toISOString();
       if (value !== null && TIMESTAMP_COLUMNS.includes(column)) value = pgTimestamp(value);
       if (value !== null && JSON_COLUMNS.includes(column)) value = jsonbNormalize(JSON.parse(JSON.stringify(value)));
       if (value !== null && PRICE_COLUMNS.includes(column)) {
@@ -228,6 +231,14 @@ export function makeFakePostgrest({ url = SUPABASE_URL_FIXED, secret = FAKE_SECR
         if (row.status !== 'running') continue;
         if (running.has(row.job)) throw pgError(409, '23505', 'duplicate key value violates unique constraint "fetch_runs_one_running"');
         running.set(row.job, row);
+      }
+    }
+    if (table === 'call_seals') {
+      const prev = new Set();
+      for (const row of rows) {
+        const k = `${row.rule_set_id}|${row.prev_hash}`;
+        if (prev.has(k)) throw pgError(409, '23505', 'duplicate key value violates unique constraint "call_seals_rule_set_id_prev_hash_key"');
+        prev.add(k);
       }
     }
     if (table === 'fetch_log') {
@@ -316,6 +327,7 @@ export function makeFakePostgrest({ url = SUPABASE_URL_FIXED, secret = FAKE_SECR
       return respond(201, prefer.includes('return=minimal') ? undefined : incoming);
     }
     if (method === 'PATCH') {
+      if (table === 'call_seals') throw pgError(400, 'P0001', 'market_xray.call_seals rows are write-once');
       const values = JSON.parse(bodyText ?? '{}');
       for (const column of Object.keys(values)) if (!TABLES[table].columns.includes(column)) throw pgError(400, 'PGRST204', `Could not find the '${column}' column of '${table}' in the schema cache`);
       const next = tables[table].map((r) => ({ ...r }));

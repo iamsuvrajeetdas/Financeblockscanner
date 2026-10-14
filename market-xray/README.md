@@ -25,13 +25,14 @@ Each needs the Kite login of the day (`npm run kite:login`, valid until 06:00 IS
 | `npm run kite:login`, `kite:check` | Log in to Kite yourself in the browser; check the session and market-data access. |
 | `npm run kite:instruments` | Save today's NSE and NFO instrument lists by validity date, with a sidecar (MASTER.md). |
 | `npm run kite:universe` | Seal the day's F&O-stock universe into `data/universe/` (MASTER.md). |
-| `npm run kite:morning` | The morning job: opens the Kite login with a Mac notification and an iMessage, waits for your login until 11:00 IST, then refreshes the lists and the universe from 09:00 IST. `node adapters/kite/morning.js --setup` saves the iMessage address; `--install` and `--uninstall` add or remove the 07:45 IST weekday launchd job. |
+| `npm run kite:morning` | The morning job: opens the Kite login with a Mac notification and an iMessage, waits for your login until 11:00 IST, then runs bars:fetch and the scan from 08:02 IST, and the lists, the universe and history from 09:00 IST, with the store from `MX_STORE`. `node adapters/kite/morning.js --setup` saves the iMessage address; `--install` and `--uninstall` add or remove the 07:45 IST weekday launchd job. |
 | `npm run storage:ack` | Acknowledge the Kite storage caveat once, in a terminal, and record the Supabase region (STORAGE.md). |
 | `npm run storage:check -- --store local\|supabase` | Read-only health and security check of a store. |
 | `npm run storage:purge -- --store local\|supabase\|both` | List row counts; with `--yes`, delete every stored row. |
 | `npm run secret:set -- supabase` | Replace the saved Supabase secret key at a hidden prompt (rotation only). |
 | `npm run bars:fetch -- --store local\|supabase` | Fetch final Kite day candles for the universe into the store; `--dry-run` prints the plan. |
 | `npm run history -- --store local\|supabase --universe` | Build and cache same-stock comparisons from stored bars; `--show S` prints one panel. |
+| `npm run scan -- --store local\|supabase [--dry-run]` | Scan the latest data day for at most five buying and five selling setups and seal it once (SPEC.md §17); `--dry-run` writes nothing. |
 | `npm run live` | The read-only live lookup at `http://127.0.0.1:4175/ui/live.html`; `--once --symbols A,B` prints one snapshot; `--store` adds cached history. |
 
 ## Honesty rules
@@ -58,14 +59,14 @@ Bad input throws a `ContractError` that names the field, value, rule, fix and SP
 
 | Path | What it holds |
 |---|---|
-| `src/` | `index.js` (public API), records in `evidence.js`, wording in `text.js` and `display.js`, sources, fixtures; session phases in `session.js`; the slice 3 history modules (`bars.js`, `calendar.js`, `comparison-definition.js`, `features.js`, `matcher.js`, `outcomes.js`, `comparison.js`, `comparison-display.js`, `history-*.js`, `exact.js`) |
+| `src/` | `index.js` (public API), records in `evidence.js`, wording in `text.js` and `display.js`, sources, fixtures; session phases in `session.js`; the slice 3 history modules (`bars.js`, `calendar.js`, `comparison-definition.js`, `features.js`, `matcher.js`, `outcomes.js`, `comparison.js`, `comparison-display.js`, `history-*.js`, `exact.js`); the slice 5 scan (`scan.js`, `rule-sets.js`, `costs.js`, `canonical.js`) |
 | `ui/` | The slice 2 screen: `model.js` (view model), `sections.js` (evidence sections shared with the lookup), `render.js` (DOM, `textContent` only), `history-render.js` (Past comparisons), `copy.js`, `main.js`, page, fonts, `VERIFICATION.md`, screenshots |
 | `ui/live.html`, `ui/live-*.js`, `ui/live.css` | The slice 4 live lookup page |
 | `adapters/kite/` | Kite login, account check, dated instrument lists and the F&O-stock universe (`npm run kite:login`, `kite:check`, `kite:instruments`, `kite:universe`; MASTER.md); day candles (`bars:fetch`); the live adapter, stream, store and server (`npm run live`) |
 | `adapters/storage/`, `adapters/supabase/`, `adapters/secrets/` | The local and Supabase stores, the PostgREST client, the storage commands, and the hidden-prompt secret and acknowledgement tools (STORAGE.md) |
 | `adapters/csv.js`, `adapters/errors.js` | The CSV reader shared with the probe; adapter error codes |
-| `jobs/` | `history.js`: the history job (`npm run history`) |
-| `storage/migrations/` | `001_init.sql` (schema `market_xray`) and `900_drop.sql` |
+| `jobs/` | `history.js` and `scan.js`: the history job (`npm run history`) and the scan (`npm run scan`) |
+| `storage/migrations/` | `001_init.sql` (schema `market_xray`), `002_scan_calls.sql` (`call_seals`), and their undo files `900_drop.sql` and `902_drop_scan_calls.sql` |
 | `test/`, `examples/` | One test file per module plus drift, portability, demo and UI tests; the demo script |
 | `STATUS.md`, `SPEC.md`, `DATA_CONTRACT.md` | What exists and what is next; rules and API; records, sources and claims |
 | `MASTER.md`, `STORAGE.md` | The instrument master and universe rules; the storage user guide |

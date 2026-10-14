@@ -44,6 +44,19 @@ export function trendCategoryOf(hundredths, definition) {
   return 'sideways';
 }
 
+/**
+ * Calendar positions of the `count` valid baseline sessions before position k, newest first:
+ * a bar with volume, not a confirmed short session, within `span` positions. Null when fewer exist.
+ */
+export function baselineSessions(barAt, k, confirmed, span, count) {
+  const taken = [];
+  for (let j = k - 1; j >= Math.max(0, k - span) && taken.length < count; j--) {
+    if (barAt[j] === null || barAt[j].volume === 0 || confirmed.has(j)) continue;
+    taken.push(j);
+  }
+  return taken.length < count ? null : taken;
+}
+
 /** floor((400V + M2) / (2 M2)): full-session volume over the baseline median, in hundredths. */
 export function volumeRatioHundredths(volume, m2) {
   return Number((400n * BigInt(volume) + BigInt(m2)) / (2n * BigInt(m2)));
@@ -248,12 +261,8 @@ export function buildPriceVolumeEvents(args) {
     const prev = k > 0 ? barAt[k - 1] : null;
     if (prev === null) return unavailableFeatures('prior_close_missing');
     if (confirmed.has(k)) return unavailableFeatures('short_session');
-    const taken = [];
-    for (let j = k - 1; j >= Math.max(0, k - span) && taken.length < nB; j--) {
-      if (barAt[j] === null || barAt[j].volume === 0 || confirmed.has(j)) continue;
-      taken.push(j);
-    }
-    if (taken.length < nB) return unavailableFeatures('baseline_missing');
+    const taken = baselineSessions(barAt, k, confirmed, span, nB);
+    if (taken === null) return unavailableFeatures('baseline_missing');
     const volumes = taken.map((j) => barAt[j].volume).sort((x, y) => x - y);
     const lowerMiddle = volumes[Math.floor((nB - 1) / 2)];
     const upperMiddle = volumes[Math.floor(nB / 2)];

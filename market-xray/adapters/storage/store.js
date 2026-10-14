@@ -6,7 +6,7 @@
 //
 // HistoryStore contract (both stores pass test/_support/store-contract.js):
 //   kind, where, warnings                         plain values, never secrets
-//   ready() -> {migration:'001'}
+//   ready() -> {migration:'002'}
 //   beginRun({runId?, job, startedAt?, leaseUntil?, sourceVersion?, args?}) -> {runId, abandoned, resumed}
 //     runId defaults to a new UUID, startedAt to now, leaseUntil to now + 30 min (DEFAULT_LEASE_MS) and
 //     sourceVersion to 'daily-bars-1' or 'history-1' by job (DEFAULT_SOURCE_VERSIONS), so beginRun({job:'history'}) works.
@@ -19,6 +19,9 @@
 //   putFetchLog(entries) -> {written}: a run not in the run log throws TypeError before anything is written;  getFetchLog({runId}) -> entries
 //   getResult({instrumentKey, ruleVersion, resultKind}) -> CachedResult | null: the key is checked before any read (ContractError)
 //   putResult(result) -> {written}
+//   putSeal({ruleSetId, dataDate, sealJson, hash, prevHash, sealedAt}) -> {written}: write-once; a second seal for the
+//     rule set and data day, or on the same previous hash, throws already_sealed
+//   getSeals({ruleSetId}) -> seals in data-day order, each with the store's insertedAt
 //   prune({universeBefore?, runsBefore?}) -> {universe, runs};  status();  securityReport();  latestBarSession()
 //   purgeAll({confirm:'delete-all'}) -> {table: deleted}: the local store deletes only files it names, and nothing in a folder without VERSION
 import { fileURLToPath } from 'node:url';

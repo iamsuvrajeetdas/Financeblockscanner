@@ -25,6 +25,7 @@
     "storage:purge": "node adapters/storage/purge.js",
     "bars:fetch": "node adapters/kite/daily-bars.js",
     "history": "node jobs/history.js",
+    "scan": "node jobs/scan.js",
     "live": "node adapters/kite/live.js"
   }
 }
