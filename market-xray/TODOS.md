@@ -63,6 +63,31 @@ Built: per-record exclusion with `{kind, field, code}` shown and logged; a 50 ms
 - The rule that picks a `LiquiditySnapshot` level (the selector is explicit in slice 1).
 - Pre-index correction versions by `sourceEventId` before the full-universe scan, so `related` lookups stay linear.
 - **Priority:** P2. **Depends on:** slices 2–4.
+- **Plan:** `CALL_LEDGER_SPEC.md` (slice 5 and the call ledger, revised by /autoplan on 14 Oct 2026).
+
+## Call ledger — deferred by the 14 Oct 2026 review
+
+- **"You vs the scanner" personal ledger (CEO-6).**
+  - *What:* the user enters their own morning buy or sell for a stock. It is sealed with the same write-once, hash-chained seal and settled by the same engine, shown beside the scanner's record.
+  - *Why:* this turns the ledger into a daily habit, and compares intuition with the scanner on the same final bars.
+  - *Cons:* it adds a user-input path to an otherwise read-only tool, and the sealing time must still come from the database clock.
+  - *Context:* reuse `src/seal.js` and `src/ledger.js` with a third arm, `user`.
+  - *Effort:* human L, CC M. *Priority:* P3.
+  - *Depends on:* the scanner ledger running for 10 sealed sessions.
+- **Shadow ledgers of frozen variant rules (CEO-7).**
+  - *What:* forward-only ledgers of alternative gate constants (for example 1.25× or 2.00× volume). Each is frozen before its first seal and never shown in the shortlist.
+  - *Why:* it tests rule variants without hindsight fitting.
+  - *Cons:* more arms make the sheets harder to read, and too many variants invite cherry-picking. Limit it to two, each declared in advance.
+  - *Effort:* human M, CC S. *Priority:* P3.
+  - *Depends on:* at least 100 closed calls under the first frozen rules.
+- **Phone access to the board (design review, 14 Oct 2026).**
+  - *What:* serve the read-only board to the user's own phone.
+  - *Why:* the 08:52 moment happens on the phone, but the board is on 127.0.0.1.
+  - *Pros:* the user sees levels, open positions and P&L away from the Mac.
+  - *Cons:* leaving loopback needs authentication and a threat model; the HTTP guard only covers a local origin today.
+  - *Context:* `CALL_LEDGER_SPEC.md` §9 keeps the board on 127.0.0.1. The seal iMessage is written to be complete without it.
+  - *Effort:* human M, CC S. *Priority:* P3.
+  - *Depends on:* an authentication design, and a renewed data source after 12 Nov 2026.
 
 ## Open findings from the build (low severity)
 

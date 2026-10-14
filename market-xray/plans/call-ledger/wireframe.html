@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Market X-Ray wireframe: setups and calls sheets</title>
+<style>
+  /* Rough wireframe: system fonts, grey rules, no colour. Every number is synthetic.
+     The real build uses DESIGN.md §8 tokens (canvas #0B110E, mint #9AE9B3 buying,
+     lemon #EEE5A5 selling, acid #DDFA56 focus only; Archivo / IBM Plex Mono). */
+  body { font: 14px/1.4 -apple-system, system-ui, sans-serif; margin: 0; background: #fff; color: #222; }
+  .frame { border: 1px dashed #999; margin: 16px; padding: 12px 16px; }
+  .frame > h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #777; margin: 0 0 8px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #bbb; padding-bottom: 6px; }
+  .mark { font-weight: 700; letter-spacing: .08em; }
+  .status { font-size: 12px; color: #555; }
+  .notice { font-size: 12px; border: 1px solid #ccc; padding: 4px 8px; margin: 8px 0; }
+  .tabs { display: flex; margin: 10px 0; border-bottom: 1px solid #bbb; }
+  .tab { padding: 8px 14px; border: 1px solid #bbb; border-bottom: none; margin-right: 4px; background: #f3f3f3; }
+  .tab[aria-selected=true] { background: #fff; font-weight: 600; margin-bottom: -1px; border-bottom: 1px solid #fff; }
+  /* Sheet switcher inside the Calls tab: spreadsheet-style sheet tabs. */
+  .sheets { display: flex; gap: 0; margin: 6px 0 0; }
+  .sheet { padding: 4px 12px; border: 1px solid #bbb; border-right: none; font-size: 12px; background: #f6f6f6; }
+  .sheet:last-child { border-right: 1px solid #bbb; }
+  .sheet[aria-selected=true] { background: #fff; font-weight: 600; border-top: 2px solid #444; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .side h3 { font-size: 12px; text-transform: uppercase; margin: 6px 0; border-bottom: 1px solid #999; }
+  .row { border-bottom: 1px solid #ddd; padding: 6px 0; }
+  .row .top { display: flex; justify-content: space-between; }
+  .lvl { font: 600 20px/1.2 ui-monospace, Menlo, monospace; }
+  .mono { font-family: ui-monospace, Menlo, monospace; }
+  .small { font-size: 12px; color: #555; }
+  /* Grid: visible cell borders like a sheet, row numbers, right-aligned mono numbers. */
+  table.grid { border-collapse: collapse; width: 100%; font-size: 12px; margin: 0 0 12px; }
+  .grid th, .grid td { border: 1px solid #ccc; padding: 3px 6px; text-align: left; vertical-align: top; }
+  .grid th { background: #efefef; font-weight: 600; position: sticky; top: 0; }
+  .grid td.n { text-align: right; font-family: ui-monospace, Menlo, monospace; white-space: normal; }
+  .grid td.rn { color: #888; text-align: right; width: 22px; background: #fafafa; }
+  .grid tr.day td { background: #e9e9e9; font-weight: 600; }
+  .grid tr.total td { font-weight: 600; border-top: 2px solid #888; }
+  .grid tr.grand td { font-weight: 700; border-top: 3px double #555; }
+  .state { border: 1px dotted #888; padding: 8px; margin: 6px 0; font-size: 13px; }
+  .phone { width: 360px; }
+  .phone .cols { grid-template-columns: 1fr; }
+  .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+
+<!-- SCREEN 1: front page, Setups tab (default). The tab bar is new chrome, visible at every width. -->
+<div class="frame">
+  <h2>Screen 1 · Front page · Setups tab (default) · desktop 1440</h2>
+  <header>
+    <span class="mark">MARKET X-RAY</span>
+    <span class="status">Demo data · scan of 13 Oct 2026 bars · sealed 08:52:10 IST · 14 Oct</span>
+  </header>
+  <div class="notice">Scan rule gates-daily-1 (proposed, unvalidated) · 213 expected · 211 evaluated · 2 excluded before gates · ranked by relative volume</div>
+  <div class="tabs" role="tablist">
+    <div class="tab" role="tab" aria-selected="true">Setups</div>
+    <div class="tab" role="tab" aria-selected="false">Calls</div>
+  </div>
+  <div class="cols">
+    <section class="side">
+      <h3>Buying · 3 qualified</h3>
+      <div class="row">
+        <div class="top"><b>BAJAJ-AUTO · Auto</b><span class="mono">Close ₹… · 13 Oct</span></div>
+        <div class="small">Chart zone · zone-daily-1</div>
+        <div class="lvl">₹…–₹…</div>
+        <div class="small">Estimated · from the 09 Oct session · confirmed 13 Oct · expires after 10 sessions</div>
+        <div class="small">Volume 2.4× usual (13 Oct, full session) · 1.1% above zone · rank 1</div>
+      </div>
+      <div class="row"><div class="top"><b>M&amp;M · Auto</b><span class="mono">Close ₹…</span></div><div class="lvl">₹…</div><div class="small">…</div></div>
+      <div class="row"><div class="top"><b>TATASTEEL · Metals</b><span class="mono">Close ₹…</span></div><div class="lvl">₹…</div><div class="small">…</div></div>
+      <p class="small">3 of 5 · only 3 stocks passed every gate today. 14 failed the volume gate; 6 had no active zone.</p>
+    </section>
+    <section class="side">
+      <h3>Selling · 2 qualified</h3>
+      <div class="row"><div class="top"><b>SBIN · Banks</b><span class="mono">Close ₹…</span></div><div class="lvl">₹…</div><div class="small">…</div></div>
+      <div class="row"><div class="top"><b>IEX · Power</b><span class="mono">Close ₹…</span></div><div class="lvl">₹…</div><div class="small">…</div></div>
+      <p class="small">2 of 5 · only 2 stocks passed every gate today.</p>
+    </section>
+  </div>
+  <p class="small">Sectors · context only · not loaded</p>
+</div>
+
+<!-- SCREEN 2: Calls tab, "Day by day" sheet. One block per trading day: that day's
+     buying and selling calls as rows, then a day-total row. Newest day first. -->
+<div class="frame">
+  <h2>Screen 2 · Calls tab · sheet "Day by day" · desktop 1440</h2>
+  <header>
+    <span class="mark">MARKET X-RAY</span>
+    <span class="status">Demo data · settled through 13 Oct 2026 bars · 14 Oct 08:41:05 IST</span>
+  </header>
+  <div class="notice">Paper record · private · calls sealed before outcomes · never back-filled · rule call-swing-1 (proposed) · ₹1,00,000 per call · costs-in-1 (proposed)</div>
+  <div class="tabs" role="tablist">
+    <div class="tab" role="tab" aria-selected="false">Setups</div>
+    <div class="tab" role="tab" aria-selected="true">Calls</div>
+  </div>
+  <div class="sheets" role="tablist">
+    <div class="sheet" role="tab" aria-selected="true">Day by day</div>
+    <div class="sheet" role="tab" aria-selected="false">Cumulative</div>
+    <div class="sheet" role="tab" aria-selected="false">Overall</div>
+  </div>
+  <div class="scroll">
+  <table class="grid">
+    <tr><th></th><th>Stock</th><th>Side</th><th>Rank</th><th>Entered</th><th>Exited</th><th>Why exited</th><th>Held</th><th>Return before costs</th><th>Costs</th><th>P&amp;L after costs</th><th>Result</th></tr>
+
+    <tr class="day"><td></td><td colspan="11">Wed 14 Oct 2026 · from 13 Oct bars · sealed 08:52:10 IST · seal #4f1c…9a · 3 buying · 2 selling</td></tr>
+    <tr><td class="rn">1</td><td>BAJAJ-AUTO</td><td>Buying</td><td class="n">1</td><td>14 Oct opening auction · not yet settled</td><td>—</td><td>—</td><td>—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td>Waiting for 14 Oct bar</td></tr>
+    <tr><td class="rn">2</td><td>M&amp;M</td><td>Buying</td><td class="n">2</td><td>14 Oct opening auction · not yet settled</td><td>—</td><td>—</td><td>—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td>Waiting for 14 Oct bar</td></tr>
+    <tr><td class="rn">3</td><td>…</td><td>…</td><td class="n">…</td><td>…</td><td>—</td><td>—</td><td>—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td>…</td></tr>
+    <tr class="total"><td></td><td colspan="9">Day total · 5 calls · 0 entered yet</td><td class="n">—</td><td></td></tr>
+
+    <tr class="day"><td></td><td colspan="11">Mon 12 Oct 2026 · from Fri 09 Oct bars · sealed 08:47:31 IST · 2 buying · 3 selling</td></tr>
+    <tr><td class="rn">4</td><td>HINDALCO</td><td>Selling · paper short</td><td class="n">1</td><td>12 Oct open ₹728.00</td><td>open</td><td>—</td><td>2 of 5</td><td class="n">−0.62% so far</td><td class="n">₹…</td><td class="n">−₹…</td><td>Open</td></tr>
+    <tr><td class="rn">5</td><td>…</td><td>…</td><td class="n">…</td><td>…</td><td>…</td><td>…</td><td>…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td>…</td></tr>
+    <tr class="total"><td></td><td colspan="9">Day total · 5 calls · 5 open · open P&amp;L after costs</td><td class="n">−₹1,480</td><td></td></tr>
+
+    <tr class="day"><td></td><td colspan="11">Tue 06 Oct 2026 · from Mon 05 Oct bars · sealed 08:52:44 IST · 2 buying · 1 selling</td></tr>
+    <!-- The user's example: a buy that becomes a sell 4 sessions later (row 6 closes when row 4 is sealed). -->
+    <tr><td class="rn">6</td><td>HINDALCO</td><td>Buying</td><td class="n">1</td><td>06 Oct open ₹700.00</td><td>12 Oct open ₹728.00</td><td>Selling call sealed 12 Oct (row 4)</td><td>4 sessions</td><td class="n">+4.00%</td><td class="n">₹226</td><td class="n">+₹3,774</td><td>Correct</td></tr>
+    <tr><td class="rn">7</td><td>M&amp;M</td><td>Buying</td><td class="n">2</td><td>06 Oct open ₹…</td><td>12 Oct close ₹…</td><td>5 sessions after the 05 Oct signal</td><td>5 sessions</td><td class="n">−0.80%</td><td class="n">₹…</td><td class="n">−₹1,020</td><td>Incorrect</td></tr>
+    <tr><td class="rn">8</td><td>SBIN</td><td>Selling · paper short</td><td class="n">1</td><td>06 Oct open ₹…</td><td>12 Oct close ₹…</td><td>5 sessions after the 05 Oct signal</td><td>5 sessions</td><td class="n">+0.18%</td><td class="n">₹…</td><td class="n">+₹130</td><td>Flat</td></tr>
+    <tr class="total"><td></td><td colspan="9">Day total · 3 calls · 3 closed · 1 correct · 1 incorrect · 1 flat</td><td class="n">+₹2,884</td><td></td></tr>
+
+    <tr class="day"><td></td><td colspan="11">Thu 01 Oct 2026 · from Wed 30 Sep bars · sealed 08:55:02 IST · 1 buying · 0 selling</td></tr>
+    <tr><td class="rn">9</td><td>TATASTEEL</td><td>Buying</td><td class="n">1</td><td>01 Oct open ₹…</td><td>08 Oct close ₹…</td><td>5 sessions after the 30 Sep signal (02 Oct was a holiday)</td><td>5 sessions</td><td class="n">−1.10%</td><td class="n">₹…</td><td class="n">−₹1,320</td><td>Incorrect</td></tr>
+    <tr class="total"><td></td><td colspan="9">Day total · 1 call · 1 closed</td><td class="n">−₹1,320</td><td></td></tr>
+  </table>
+  </div>
+  <p class="small">Selling calls are paper shorts on the equity close; holding one overnight needs stock futures or SLB, and ₹1,00,000 is less than one futures lot. Costs: delivery rates for buying, futures rates for selling.</p>
+</div>
+
+<!-- SCREEN 3: "Cumulative" sheet. One row per trading day, running totals.
+     Equity = book + realised + open (marked at that day's final close). -->
+<div class="frame">
+  <h2>Screen 3 · Calls tab · sheet "Cumulative" · desktop 1440</h2>
+  <div class="sheets" role="tablist">
+    <div class="sheet" role="tab" aria-selected="false">Day by day</div>
+    <div class="sheet" role="tab" aria-selected="true">Cumulative</div>
+    <div class="sheet" role="tab" aria-selected="false">Overall</div>
+  </div>
+  <div class="scroll">
+  <table class="grid">
+    <tr><th></th><th>Session</th><th>Sealed (buy · sell)</th><th>Closed</th><th>Correct · incorrect · flat</th><th>Realised that day</th><th>Open P&amp;L at close</th><th>Cumulative P&amp;L before costs</th><th>Cumulative P&amp;L after costs</th><th>Return on ₹50,00,000 book, after costs</th><th>Coin-flip arm, after costs</th></tr>
+    <tr><td class="rn">1</td><td>Thu 01 Oct</td><td class="n">1 · 0</td><td class="n">0</td><td class="n">0 · 0 · 0</td><td class="n">₹0</td><td class="n">+₹410</td><td class="n">+₹410</td><td class="n">+₹305</td><td class="n">+0.01%</td><td class="n">−0.00%</td></tr>
+    <tr><td class="rn">2</td><td>Mon 05 Oct</td><td class="n">0 · 0</td><td class="n">0</td><td class="n">0 · 0 · 0</td><td class="n">₹0</td><td class="n">−₹220</td><td class="n">−₹220</td><td class="n">−₹325</td><td class="n">−0.01%</td><td class="n">+0.01%</td></tr>
+    <tr><td class="rn">3</td><td>Tue 06 Oct</td><td class="n">2 · 1</td><td class="n">0</td><td class="n">0 · 0 · 0</td><td class="n">₹0</td><td class="n">+₹1,150</td><td class="n">+₹1,150</td><td class="n">+₹745</td><td class="n">+0.01%</td><td class="n">−0.01%</td></tr>
+    <tr><td class="rn">4</td><td>…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td></tr>
+    <tr><td class="rn">8</td><td>Mon 12 Oct</td><td class="n">2 · 3</td><td class="n">3</td><td class="n">1 · 1 · 1</td><td class="n">+₹2,884</td><td class="n">−₹1,480</td><td class="n">+₹2,560</td><td class="n">+₹1,055</td><td class="n">+0.02%</td><td class="n">−0.03%</td></tr>
+    <tr><td class="rn">9</td><td>Tue 13 Oct</td><td class="n">0 · 0 · <i>no seal: login after 15:15</i></td><td class="n">0</td><td class="n">0 · 0 · 0</td><td class="n">₹0</td><td class="n">−₹900</td><td class="n">+₹3,140</td><td class="n">+₹1,635</td><td class="n">+0.03%</td><td class="n">−0.02%</td></tr>
+    <tr class="grand"><td></td><td>To date</td><td class="n">10 · 4</td><td class="n">4</td><td class="n">1 · 2 · 1</td><td class="n">+₹1,564</td><td class="n">−₹900</td><td class="n">+₹3,140</td><td class="n">+₹1,635</td><td class="n">+0.03%</td><td class="n">−0.02%</td></tr>
+  </table>
+  </div>
+  <p class="small">Equity curve ▸ (the same column as a line). A session with no seal stays in the sheet and says why. Nothing is added later.</p>
+</div>
+
+<!-- SCREEN 4: "Overall" sheet. One summary table, by side and by exit reason, with the comparison arms. -->
+<div class="frame">
+  <h2>Screen 4 · Calls tab · sheet "Overall" · desktop 1440</h2>
+  <div class="sheets" role="tablist">
+    <div class="sheet" role="tab" aria-selected="false">Day by day</div>
+    <div class="sheet" role="tab" aria-selected="false">Cumulative</div>
+    <div class="sheet" role="tab" aria-selected="true">Overall</div>
+  </div>
+  <table class="grid">
+    <tr><th></th><th>Group</th><th>Calls</th><th>Closed</th><th>Correct · incorrect · flat</th><th>Average per closed call, before costs</th><th>Average per closed call, after costs</th><th>Total P&amp;L after costs</th></tr>
+    <tr><td class="rn">1</td><td>All scanner calls</td><td class="n">14</td><td class="n">4</td><td class="n">1 · 2 · 1</td><td class="n">+0.57%</td><td class="n">+0.35%</td><td class="n">+₹1,564</td></tr>
+    <tr><td class="rn">2</td><td>Buying</td><td class="n">10</td><td class="n">3</td><td class="n">1 · 2 · 0</td><td class="n">…</td><td class="n">…</td><td class="n">…</td></tr>
+    <tr><td class="rn">3</td><td>Selling (paper shorts)</td><td class="n">4</td><td class="n">1</td><td class="n">0 · 0 · 1</td><td class="n">…</td><td class="n">…</td><td class="n">…</td></tr>
+    <tr><td class="rn">4</td><td>Exit: 5 sessions</td><td class="n">—</td><td class="n">3</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td></tr>
+    <tr><td class="rn">5</td><td>Exit: opposite call</td><td class="n">—</td><td class="n">1</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td></tr>
+    <tr><td class="rn">6</td><td>Coin-flip arm (same days, same rules)</td><td class="n">14</td><td class="n">4</td><td class="n">…</td><td class="n">…</td><td class="n">−0.18%</td><td class="n">…</td></tr>
+    <tr><td class="rn">7</td><td>Sides flipped arm</td><td class="n">14</td><td class="n">4</td><td class="n">…</td><td class="n">…</td><td class="n">…</td><td class="n">…</td></tr>
+  </table>
+  <p class="small">Sessions covered 9 · sessions with no seal 1 · largest fall in equity −₹2,140 · open calls 10, marked at the 13 Oct close. No win rate, probability or forecast is shown.</p>
+</div>
+
+<!-- SCREEN 5: honest states, phone width. The sheets scroll sideways inside their own box; the page never does. -->
+<div class="frame phone">
+  <h2>Screen 5 · Calls tab states · phone 360</h2>
+  <div class="tabs" role="tablist">
+    <div class="tab" role="tab" aria-selected="false">Setups</div>
+    <div class="tab" role="tab" aria-selected="true">Calls</div>
+  </div>
+  <div class="sheets" role="tablist">
+    <div class="sheet" role="tab" aria-selected="true">Day by day</div>
+    <div class="sheet" role="tab" aria-selected="false">Cumulative</div>
+    <div class="sheet" role="tab" aria-selected="false">Overall</div>
+  </div>
+  <div class="state"><b>No calls sealed for 13 Oct.</b> The Kite login came after 15:15 IST, so no call could be sealed before an auction. Nothing is added later.</div>
+  <div class="state"><b>Settlement waiting for 14 Oct bars.</b> They become final at 08:00 IST on 15 Oct; 10 open calls stay marked at the 13 Oct close.</div>
+  <div class="state"><b>IEX exit bar unavailable.</b> Its 13 Oct close differs from the exchange close, so it can't be a mark. The call stays open and says so.</div>
+  <div class="state"><b>Kite access ends 12 Nov 2026.</b> After that no bars arrive and nothing settles until it is renewed.</div>
+</div>
+
+</body>
+</html>
