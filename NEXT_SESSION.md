@@ -5,13 +5,13 @@
 Start the session in `~/code/Financeblockscanner`, never in `~/Documents/New project`: it is iCloud-managed and hangs on git, tests and some file reads.
 
 ```text
-Build the Market X-Ray launch steps 8-11 of NEXT_SESSION.md (repo iamsuvrajeetdas/Financeblockscanner, branch call-ledger-launch), after fixing review findings 1-3 listed there. Use ponytail mode: the smallest change that fully works.
+Build the Market X-Ray launch steps 8-11 of NEXT_SESSION.md (repo iamsuvrajeetdas/Financeblockscanner, branch call-ledger-launch), after fixing review finding 3 listed there. Use ponytail mode: the smallest change that fully works.
 
 Work only in ~/code/Financeblockscanner on branch call-ledger-launch. Never run git, npm test or file reads in ~/Documents/New project. Don't switch branches in the clone: the 07:45 launchd morning job runs from its working tree and seals every weekday.
 
 Read first: NEXT_SESSION.md (the plan; where it differs from the spec, it wins): its Status, "Review findings to fix first" and steps 8-11. Then market-xray/CALL_LEDGER_SPEC.md §4-5 and §7 for the ledger rules, and market-xray/SPEC.md §9 and §17 for what is built.
 
-First fix review findings 1-3, each with its test (finding 3 before 2 Nov). Then build steps 8-11 in order, each with its tests:
+First fix review finding 3 with its test (before 2 Nov). Then build steps 8-11 in order, each with its tests:
 8. src/ledger.js (pure);
 9. npm run replay -- --store supabase (jobs/replay.js). Before building it, ask the user how to treat ticks for months before October: data/kite only starts on 12 Oct;
 10. the Calls tab (npm run calls, data/board.json, ui/board.html);
@@ -26,7 +26,7 @@ Rules:
 Context: Kite access ends 12 Nov unless renewed; the renewal decision (about 5 Nov) rests on the replay. The first live seal is data day 14 Oct, sealed 15 Oct 13:18 IST, so its calls enter at the 15 Oct close and exit about 22 Oct: the ledger must land before then.
 
 Done when:
-- review findings 1-3 are fixed, each with a test;
+- review finding 3 is fixed, with a test;
 - the ledger fixtures pass: HINDALCO (§7), a 1:2 split during a hold, an opposite call, a repeat, a Friday seal and "awaiting entry";
 - npm run replay -- --store supabase writes data/replay/rs-720102371efd.json with the survivorship label;
 - npm run calls -- --store supabase prints the three sheets, checks the hash chain and writes data/board.json, which ui/board.html shows;
@@ -37,7 +37,7 @@ This file is the launch plan. On 14 Oct the plan in `market-xray/CALL_LEDGER_SPE
 
 ## Status
 
-Updated 15 Oct 2026, 14:35 IST. **Steps 0-7 are done and live. The next session fixes review findings 1-3, then builds steps 8-11.**
+Updated 15 Oct 2026, 14:35 IST. **Steps 0-7 are done and live. The next session fixes review finding 3, then builds steps 8-11.**
 
 - **Code:** branch `call-ledger-launch` on GitHub, 6 commits on top of `main` (b65e526); not merged. 516 tests pass in all three time zones.
 - **Live:**
@@ -49,6 +49,8 @@ Updated 15 Oct 2026, 14:35 IST. **Steps 0-7 are done and live. The next session 
   - The launchd morning job runs from the clone with `MX_STORE=supabase`.
 - **Links:**
   - Live lookup with the sealed calls (this Mac): http://127.0.0.1:4175/ui/live.html. Start it after the 09:00 refresh with `npm run live -- --store supabase`.
+    - Each call is a card with its paper plan and a chart: daily closes, the zone, today's price, and BUY/SELL (SHORT/BUY BACK) markers.
+    - There are no results yet; the ledger (step 8) adds them.
   - On the phone: needs Tailscale; then `npm run live -- --store supabase --tailnet-host <mac>.<tailnet>.ts.net` and `tailscale serve --bg 4175`.
   - Public demo, synthetic data only: https://market-xray-demo.netlify.app.
 - **Not done:**
@@ -68,12 +70,12 @@ Updated 15 Oct 2026, 14:35 IST. **Steps 0-7 are done and live. The next session 
 
 ## Review findings to fix first
 
-From the review of the branch on 15 Oct. Findings 1-3 come before steps 8-11.
+From the review of the branch on 15 Oct. Finding 2 is fixed and finding 1 mostly fixed (both done with the charts on 15 Oct). Finding 3 comes before steps 8-11.
 
 | # | Fix | Where | Problem | Smallest fix |
 |---|---|---|---|---|
-| 1 | Must | `adapters/kite/live-server.js` `latestCalls`, `adapters/kite/live.js` `callsProviderFor` | The seal is cached only after a successful read. If Supabase is slow or down, every once-a-second price tick waits through the client's retries, so the live prices freeze although Kite is fine. | Cache the seal read for a minute in the server, success or failure, like `finalDateFor`. Keep the last good seal on failure. Delete the provider's own cache. |
-| 2 | Must | `ui/live-render.js` `renderCalls` | The panel rebuilds all its buttons with every payload, so keyboard focus is lost every second and a click during a redraw can miss. `renderLive` keeps focus; this panel doesn't. | When the same stocks are shown in the same order, update only the price lines. Add a fake-DOM test that focus survives a render. |
+| 1 | Mostly fixed | `adapters/kite/live-server.js` `latestCalls`, `adapters/kite/live.js` `callsProviderFor` | Fixed: a failed read now keeps the last good seal for a minute (SERVE-14). Left: the one failing read a minute still stalls that tick through the client's retries. Before the fix, the seal was cached only after a successful read. If Supabase is slow or down, every once-a-second price tick waits through the client's retries, so the live prices freeze although Kite is fine. | Cache the seal read for a minute in the server, success or failure, like `finalDateFor`. Keep the last good seal on failure. Delete the provider's own cache. |
+| 2 | Fixed | `ui/live-render.js` `renderCalls` | Fixed on 15 Oct: the same calls now move in place (UI-57 checks that focus survives). Before the fix, the panel rebuilt all its buttons with every payload, so keyboard focus is lost every second and a click during a redraw can miss. `renderLive` keeps focus; this panel doesn't. | When the same stocks are shown in the same order, update only the price lines. Add a fake-DOM test that focus survives a render. |
 | 3 | Must | `jobs/scan.js` `ticksFor` | With no instrument list of D's month, `monthTickSchedule` throws for every stock, so all zones read `tick_unknown` and the day is sealed with zero calls, for good. For example, a missed 2 Nov login means the 3 Nov scan seals 2 Nov empty, although its zones are all October's. | Fall back to the previous month's schedule, ending at the 1st of D's month (an entry with tick null), so October zones resolve and November ones still read `tick_unknown`. |
 | 4 | Should | `jobs/scan.js`, the `seal` object | `sealedAt` is taken when the job starts, 100-200 s before the write. Near 09:00 or 15:15 the page shows an earlier time than the real seal. The ledger's `max(sealedAt, inserted_at)` stays correct. | Take a fresh `now()` just before building the seal; one line. |
 | 5 | Nice | `adapters/storage/local-store.js` `putSeal` | Check-then-rename: two overlapping `--store local` scans can overwrite a seal. Supabase's keys already refuse this. | Write the final file with `{ flag: 'wx' }` and map EEXIST to `already_sealed`. |

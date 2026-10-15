@@ -73,6 +73,8 @@ export class FakeElement {
 
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
+    // An SVG node's class is set as an attribute, as browsers do.
+    if (name === 'class') this.className = String(value);
   }
 
   getAttribute(name) {
@@ -119,6 +121,11 @@ export class FakeDocument {
 
   createElement(tag) {
     return new FakeElement(this, tag);
+  }
+
+  /** An SVG element: the namespace is not modelled, and the element is a plain fake element. */
+  createElementNS(_namespace, tag) {
+    return this.createElement(tag);
   }
 
   createTextNode(text) {

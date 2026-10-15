@@ -51,9 +51,79 @@ function renderCoverage(doc, coverage) {
 
 // ---------------------------------------------------------------- sealed calls
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgNode(doc, tag, className) {
+  const node = doc.createElementNS(SVG_NS, tag);
+  node.setAttribute('class', className);
+  return node;
+}
+
+function svgText(doc, className, x, y, text) {
+  const node = svgNode(doc, 'text', className);
+  node.setAttribute('x', String(x));
+  node.setAttribute('y', String(y));
+  node.textContent = text;
+  return node;
+}
+
+/** A vertical marker line across the plot, with its label above it at labelX. */
+function svgMarker(doc, className, x, height, text, labelX) {
+  const line = svgNode(doc, 'line', className);
+  line.setAttribute('x1', String(x));
+  line.setAttribute('x2', String(x));
+  line.setAttribute('y1', '14');
+  line.setAttribute('y2', String(height - 22));
+  return [line, svgText(doc, `${className}-label`, labelX, 10, text)];
+}
+
+/** One call's chart from the view's geometry: zone band, closes, data-day close, today's price, entry and exit. */
+function chartNode(doc, chart) {
+  const svg = svgNode(doc, 'svg', 'call-chart');
+  svg.setAttribute('viewBox', `0 0 ${chart.width} ${chart.height}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', chart.label);
+  const zone = svgNode(doc, 'rect', `chart-zone chart-zone-${chart.zone.side}`);
+  zone.setAttribute('x', String(chart.zone.x));
+  zone.setAttribute('y', String(chart.zone.y));
+  zone.setAttribute('width', String(chart.zone.width));
+  zone.setAttribute('height', String(Math.max(1, chart.zone.height)));
+  const closes = svgNode(doc, 'polyline', 'chart-close');
+  closes.setAttribute('points', chart.closes);
+  svg.append(zone, closes, svgText(doc, 'chart-text', chart.zoneHigh.x, chart.zoneHigh.y + 4, chart.zoneHigh.text),
+    svgText(doc, 'chart-text', chart.zoneLow.x, chart.zoneLow.y + 4, chart.zoneLow.text));
+  if (chart.last !== null) {
+    const last = svgNode(doc, 'circle', 'chart-last');
+    last.setAttribute('cx', String(chart.last.x));
+    last.setAttribute('cy', String(chart.last.y));
+    last.setAttribute('r', '3');
+    svg.append(last);
+  }
+  // The entry label sits left of its line and the exit label right of its, so the two never overlap.
+  if (chart.entry !== null) svg.append(...svgMarker(doc, 'chart-entry', chart.entry.x, chart.height, chart.entry.text, chart.entry.x - 4));
+  svg.append(...svgMarker(doc, 'chart-exit', chart.exit.x, chart.height, chart.exit.text, chart.exit.x + 4));
+  if (chart.now !== null) {
+    const now = svgNode(doc, 'circle', 'chart-now');
+    now.setAttribute('cx', String(chart.now.x));
+    now.setAttribute('cy', String(chart.now.y));
+    now.setAttribute('r', '5');
+    svg.append(now);
+  }
+  svg.append(svgText(doc, 'chart-text', chart.axis.first.x, chart.axis.y, chart.axis.first.text));
+  if (chart.axis.data !== null) svg.append(svgText(doc, 'chart-text chart-text-end', chart.axis.data.x, chart.axis.y, chart.axis.data.text));
+  return svg;
+}
+
+/** Calls whose cards can be updated in place: the same stocks, seal and chart scales, and the same rows with a price dot. */
+function callsKey(calls) {
+  return [calls.meta, ...calls.groups.flatMap((g) => g.rows.map((r) => `${r.symbol}|${r.chart.scale}|${r.chart.now === null ? 0 : 1}`))].join(',');
+}
+
 /**
- * The sealed calls: a group per side, each row the rank, a button naming the stock (its
- * data-symbol is what ui/live-main.js follows) and the Now, zone and close lines. Hidden without calls.
+ * The sealed calls: a group per side, each card the rank, a button naming the stock (its data-symbol is
+ * what ui/live-main.js follows), today's price, the paper plan, the reason and the chart. When the same
+ * calls are shown again only the prices and dots move, so focus and a click in progress survive each
+ * payload. Hidden without calls.
  * @param {Document} doc
  * @param {object | null} calls the view's calls
  */
@@ -62,6 +132,18 @@ export function renderCalls(doc, calls) {
   if (calls === null) {
     box.hidden = true;
     box.replaceChildren();
+    box.dataset.key = '';
+    return;
+  }
+  const rows = calls.groups.flatMap((g) => g.rows);
+  const key = callsKey(calls);
+  if (box.dataset.key === key) {
+    box.querySelectorAll('.call-now').forEach((node, i) => { node.textContent = rows[i].now; });
+    const dots = rows.filter((r) => r.chart.now !== null);
+    box.querySelectorAll('.chart-now').forEach((dot, i) => {
+      dot.setAttribute('cx', String(dots[i].chart.now.x));
+      dot.setAttribute('cy', String(dots[i].chart.now.y));
+    });
     return;
   }
   const groups = calls.groups.map((group) => {
@@ -70,16 +152,18 @@ export function renderCalls(doc, calls) {
       const pickButton = el(doc, 'button', 'call-pick', row.symbol);
       pickButton.type = 'button';
       pickButton.dataset.symbol = row.symbol;
+      const head = el(doc, 'div', 'call-head');
+      head.append(el(doc, 'span', 'call-rank', row.rank), pickButton, el(doc, 'span', 'call-now', row.now));
       const item = el(doc, 'li', 'call-row');
-      item.append(el(doc, 'span', 'call-rank', row.rank), pickButton, el(doc, 'span', 'call-now', row.now),
-        el(doc, 'span', 'call-line', row.zone), el(doc, 'span', 'call-line', row.close));
+      item.append(head, el(doc, 'p', 'call-plan', row.plan), el(doc, 'p', 'call-line', row.why), chartNode(doc, row.chart));
       return item;
     }));
     const node = el(doc, 'div', 'call-group');
     node.append(el(doc, 'h3', 'call-side', group.title), list);
     return node;
   });
-  box.replaceChildren(el(doc, 'h2', 'calls-title', calls.title), el(doc, 'p', 'calls-meta', calls.meta), ...groups, el(doc, 'p', 'item-note', calls.note));
+  box.replaceChildren(el(doc, 'h2', 'calls-title', calls.title), el(doc, 'p', 'calls-meta', calls.meta), el(doc, 'p', 'item-note', calls.note), ...groups);
+  box.dataset.key = key;
   box.hidden = false;
 }
 

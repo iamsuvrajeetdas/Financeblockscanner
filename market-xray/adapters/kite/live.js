@@ -18,6 +18,7 @@ import { formatIstInstant } from '../../src/time.js';
 import { formatCount, formatRupees, MISSING_LABELS, SEP } from '../../src/text.js';
 import { HISTORY_RULE_VERSION } from '../../src/comparison-definition.js';
 import { RULE_SET } from '../../src/rule-sets.js';
+import { addDays } from '../../src/exact.js';
 import { openHistoryStore, STORE_KINDS } from '../storage/store.js';
 import { loadConfig, sessionFile } from './config.js';
 import { loadSession, kiteGet } from './session.js';
@@ -103,18 +104,36 @@ export function historyProviderFor(store, equities) {
 }
 
 /**
- * The latest seal of the frozen rule set, parsed, read from the store at most once per ttlMs
- * (a seal is written once a day). Null without a store or before the freeze.
+ * The latest seal of the frozen rule set, parsed, with its insert time and each call's daily bars of
+ * the 45 days up to D, read from the store at most once per ttlMs (a seal is written once a day). A
+ * failed read keeps the last good seal for ttlMs too, so a store outage stalls the prices at most once
+ * a minute. Null without a store or before the freeze.
  */
 export function callsProviderFor(store, { ruleSet = RULE_SET, ttlMs = 60000, now = () => Date.now() } = {}) {
   if (store === null || ruleSet.constantsHash === null) return null;
   const ruleSetId = `rs-${ruleSet.constantsHash.slice(0, 12)}`;
   let cached = { at: -Infinity, seal: null };
+  async function read() {
+    const seals = await store.getSeals({ ruleSetId });
+    if (seals.length === 0) return null;
+    const last = seals[seals.length - 1];
+    const seal = { ...JSON.parse(last.sealJson), insertedAt: last.insertedAt, bars: {} };
+    for (const call of [...seal.buying, ...seal.selling]) {
+      const { bars } = await store.getBars({ instrumentKey: `NSE:EQ:${call.symbol}:EQ`, from: addDays(seal.dataDate, -45), to: seal.dataDate });
+      seal.bars[call.symbol] = bars.map((b) => ({ date: b.sessionDate, high: b.high, low: b.low, close: b.close }));
+    }
+    return seal;
+  }
   return {
     async latest() {
       if (now() - cached.at < ttlMs) return cached.seal;
-      const seals = await store.getSeals({ ruleSetId });
-      cached = { at: now(), seal: seals.length === 0 ? null : JSON.parse(seals[seals.length - 1].sealJson) };
+      const at = now();
+      try {
+        cached = { at, seal: await read() };
+      } catch (error) {
+        cached = { at, seal: cached.seal };
+        throw error;
+      }
       return cached.seal;
     },
   };

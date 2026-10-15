@@ -9,6 +9,9 @@ import {
   unavailable, RECORD_FIELDS, toPrice,
 } from '../src/index.js';
 import { SEP, STATUS, TEXT, MISSING_LABELS, LABELS, formatCount, formatRupees, asOfText } from '../src/text.js';
+import { istInstant, dayDiff } from '../src/time.js';
+import { addDays } from '../src/exact.js';
+import { RULE_SET } from '../src/rule-sets.js';
 import { isUnsafeChar } from '../src/errors.js';
 import { reviveComparisonResult } from '../src/comparison.js';
 import { comparisonView } from '../src/comparison-display.js';
@@ -270,21 +273,94 @@ function readCalls(where, value) {
       zoneDay: countAt(where, `${f}.zoneDay`, row.zoneDay), close: priceAt(`${f}.close`, row.close),
       volumeRatioHundredths: countAt(where, `${f}.volumeRatioHundredths`, row.volumeRatioHundredths),
       now: now === null ? null : { price: priceAt(`${f}.now.price`, now.price), atMs: parseInstant(now.at, { kind: where, field: `${f}.now.at` }) },
+      bars: listAt(where, `${f}.bars`, row.bars ?? []).map((bar, j) => {
+        const g = `${f}.bars[${j}]`;
+        objectAt(where, g, bar);
+        return { date: parseDate(bar.date, { kind: where, field: `${g}.date` }), high: priceAt(`${g}.high`, bar.high), low: priceAt(`${g}.low`, bar.low), close: priceAt(`${g}.close`, bar.close) };
+      }),
     };
   });
+  const sealedAtMs = parseInstant(value.sealedAt, { kind: where, field: 'calls.sealedAt' });
+  const insertedAtMs = value.insertedAt === undefined || value.insertedAt === null ? sealedAtMs : parseInstant(value.insertedAt, { kind: where, field: 'calls.insertedAt' });
   return {
-    dataDate: parseDate(value.dataDate, { kind: where, field: 'calls.dataDate' }), sealedAtMs: parseInstant(value.sealedAt, { kind: where, field: 'calls.sealedAt' }),
+    dataDate: parseDate(value.dataDate, { kind: where, field: 'calls.dataDate' }), sealedAtMs: Math.max(sealedAtMs, insertedAtMs),
     ruleSetId: textAt(where, 'calls.ruleSetId', value.ruleSetId), rows,
   };
 }
 
 const rupees = (price) => formatRupees(price, 2);
 const ratioText = (hundredths) => `${Math.floor(hundredths / 100)}.${String(hundredths % 100).padStart(2, '0')}×`;
+const shortDate = (date) => formatDate(date).slice(0, 6);
+const SWING = RULE_SET.constants['call-swing-1'];
+// 05 Jan 1970 was a Monday. No holiday list is connected, so a weekday stands for a session.
+const isWeekday = (date) => dayDiff('1970-01-05', date) % 7 < 5;
+const atIst = (date, hhmm) => istInstant(date, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5)));
 
-/** The sealed-calls panel as display strings, one group per side in rank order, or null without calls. */
+function weekdaysAfter(date, n) {
+  const out = [];
+  for (let d = addDays(date, 1); out.length < n; d = addDays(d, 1)) if (isWeekday(d)) out.push(d);
+  return out;
+}
+
+/**
+ * The paper entry of rule set call-swing-1: the first weekday on or after the seal's IST date, at its
+ * open auction when sealed before it, else at its close auction; null when sealed after that close.
+ */
+function entryOf(sealMs) {
+  let day = istDate(sealMs);
+  while (!isWeekday(day)) day = addDays(day, 1);
+  if (SWING.openBasisAllowed && sealMs < atIst(day, SWING.openAuctionIst)) return { date: day, auction: 'open' };
+  if (sealMs < atIst(day, SWING.closeAuctionIst)) return { date: day, auction: 'close' };
+  return null;
+}
+
+const CHART = Object.freeze({ width: 640, height: 200, left: 6, right: 110, top: 16, bottom: 24, sessions: 22 });
+
+/**
+ * One call's chart as SVG user units: its daily closes up to D, the zone band, today's price, and the
+ * paper entry and exit on a weekday axis that runs to the exit. Prices become Numbers here for drawing only.
+ */
+function chartOf(row, dataDate, entry, exitDate, asOfMs) {
+  const C = LIVE_COPY.calls;
+  const past = row.bars.filter((b) => b.date <= dataDate).slice(-CHART.sessions);
+  const dates = [...past.map((b) => b.date), ...weekdaysAfter(dataDate, SWING.horizonSessions)];
+  const at = new Map(dates.map((d, i) => [d, i]));
+  const num = (price) => price.minor / 10 ** price.scale;
+  const values = [...past.flatMap((b) => [num(b.high), num(b.low)]), num(row.zoneLow), num(row.zoneHigh), ...(row.now === null ? [] : [num(row.now.price)])];
+  const pad = (Math.max(...values) - Math.min(...values)) * 0.08 || Math.max(...values) * 0.01;
+  const lo = Math.min(...values) - pad;
+  const hi = Math.max(...values) + pad;
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const xOf = (i) => r1(CHART.left + (i * (CHART.width - CHART.left - CHART.right)) / Math.max(1, dates.length - 1));
+  const yOf = (v) => r1(CHART.top + ((hi - v) * (CHART.height - CHART.top - CHART.bottom)) / (hi - lo));
+  const buying = row.side === 'buying';
+  const today = istDate(asOfMs);
+  const right = CHART.width - CHART.right + 6;
+  return {
+    width: CHART.width, height: CHART.height, scale: `${r1(lo)}:${r1(hi)}`,
+    label: C.chartLabel(row.symbol, rupees(row.zoneLow), rupees(row.zoneHigh), entry === null ? null : `${shortDate(entry.date)} ${entry.auction}`, shortDate(exitDate), buying),
+    zone: { x: xOf(0), width: r1(xOf(dates.length - 1) - xOf(0)), y: yOf(num(row.zoneHigh)), height: r1(yOf(num(row.zoneLow)) - yOf(num(row.zoneHigh))), side: row.side },
+    zoneHigh: { x: right, y: yOf(num(row.zoneHigh)), text: rupees(row.zoneHigh) },
+    zoneLow: { x: right, y: yOf(num(row.zoneLow)), text: rupees(row.zoneLow) },
+    closes: past.map((b, i) => `${xOf(i)},${yOf(num(b.close))}`).join(' '),
+    last: past.length === 0 ? null : { x: xOf(past.length - 1), y: yOf(num(past[past.length - 1].close)) },
+    now: row.now === null || !at.has(today) ? null : { x: xOf(at.get(today)), y: yOf(num(row.now.price)), text: rupees(row.now.price) },
+    entry: entry === null || !at.has(entry.date) ? null : { x: xOf(at.get(entry.date)), text: buying ? C.mark.buy(shortDate(entry.date), entry.auction) : C.mark.short(shortDate(entry.date), entry.auction) },
+    exit: { x: xOf(at.get(exitDate)), text: buying ? C.mark.sell(shortDate(exitDate)) : C.mark.cover(shortDate(exitDate)) },
+    axis: { y: CHART.height - 6, first: { x: xOf(0), text: past.length === 0 ? '' : shortDate(past[0].date) }, data: past.length === 0 ? null : { x: xOf(past.length - 1), text: shortDate(dataDate) } },
+  };
+}
+
+/** The sealed-calls panel as display strings and chart geometry, one group per side in rank order, or null without calls. */
 function callsViewOf(calls, asOfMs) {
   if (calls === null) return null;
   const C = LIVE_COPY.calls;
+  const entry = entryOf(calls.sealedAtMs);
+  const exitDate = weekdaysAfter(calls.dataDate, SWING.horizonSessions).at(-1);
+  const plan = (side) => {
+    if (entry === null) return C.notEntered(shortDate(istDate(calls.sealedAtMs)));
+    return C.plan[side](`${shortDate(entry.date)} ${entry.auction}`, shortDate(exitDate), SWING.horizonSessions, shortDate(calls.dataDate));
+  };
   return {
     title: C.title,
     meta: C.meta(formatDate(calls.dataDate), formatTimeRelative(calls.sealedAtMs, asOfMs), calls.ruleSetId),
@@ -296,8 +372,9 @@ function callsViewOf(calls, asOfMs) {
         rows: rows.map((r) => ({
           rank: String(r.rank), symbol: r.symbol,
           now: r.now === null ? `${LABELS.now}${SEP}${C.noPrice}` : `${LABELS.now} ${rupees(r.now.price)}${SEP}${asOfText(formatTimeRelative(r.now.atMs, asOfMs))}`,
-          zone: C.zone(rupees(r.zoneLow), rupees(r.zoneHigh), formatDate(r.baseDate), r.zoneDay),
-          close: C.close(formatDate(calls.dataDate), rupees(r.close), ratioText(r.volumeRatioHundredths)),
+          plan: plan(side),
+          why: C.why(shortDate(calls.dataDate), rupees(r.close), ratioText(r.volumeRatioHundredths), shortDate(r.baseDate)),
+          chart: chartOf(r, calls.dataDate, entry, exitDate, asOfMs),
         })),
       };
     }),

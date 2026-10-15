@@ -689,7 +689,8 @@ test('SERVE-13 --tailnet-host adds exactly one Tailscale name and its https orig
 
 test('SERVE-14 with a calls provider, /api/universe and every stock payload carry the latest sealed calls with Now prices; a failing provider only leaves them out', async () => {
   const seal = {
-    dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', ruleSetId: 'rs-720102371efd', prevHash: '0'.repeat(64), reasons: {},
+    dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', insertedAt: '2026-10-13T03:20:16.969Z', ruleSetId: 'rs-720102371efd', prevHash: '0'.repeat(64), reasons: {},
+    bars: { HINDALCO: [{ date: '2026-10-12', high: '890', low: '880', close: '886' }] },
     buying: [{ rank: 1, symbol: 'HINDALCO', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886', volumeRatioHundredths: 320 }],
     selling: [{ rank: 1, symbol: 'M&M', zoneLow: '1000.0', zoneHigh: '1010.0', baseDate: '2026-10-08', zoneDay: 2, close: '1001', volumeRatioHundredths: 210 }],
   };
@@ -697,7 +698,8 @@ test('SERVE-14 with a calls provider, /api/universe and every stock payload carr
     const universe = JSON.parse((await get(port, '/api/universe')).body);
     assert.deepEqual(universe.calls.rows.map((r) => [r.side, r.rank, r.symbol, r.now]), [
       ['buying', 1, 'HINDALCO', { price: formatPrice(QUOTE.lastPrice), at: QUOTE.exchangeTime }], ['selling', 1, 'M&M', null]]);
-    assert.deepEqual([universe.calls.dataDate, universe.calls.ruleSetId], ['2026-10-12', 'rs-720102371efd']);
+    assert.deepEqual([universe.calls.dataDate, universe.calls.insertedAt, universe.calls.ruleSetId], ['2026-10-12', '2026-10-13T03:20:16.969Z', 'rs-720102371efd']);
+    assert.deepEqual(universe.calls.rows.map((r) => r.bars), [[{ date: '2026-10-12', high: '890', low: '880', close: '886' }], []]);
     assert.deepEqual(JSON.parse((await get(port, '/api/stock?symbol=HINDALCO')).body).calls, universe.calls);
   });
   await withServer({ callsProvider: { latest: async () => { throw new Error('store down'); } } }, async (port) => {
@@ -708,14 +710,32 @@ test('SERVE-14 with a calls provider, /api/universe and every stock payload carr
 
   let reads = 0;
   let t = 0;
-  const sealsStore = { getSeals: async ({ ruleSetId }) => { reads += 1; assert.equal(ruleSetId, 'rs-720102371efd'); return [{ sealJson: '{"dataDate":"2026-10-12"}' }, { sealJson: '{"dataDate":"2026-10-13"}' }]; } };
+  let down = false;
+  const sealJson = (date, symbol) => JSON.stringify({ dataDate: date, buying: [{ symbol }], selling: [] });
+  const barQueries = [];
+  const sealsStore = {
+    getSeals: async ({ ruleSetId }) => {
+      reads += 1;
+      if (down) throw new Error('store down');
+      assert.equal(ruleSetId, 'rs-720102371efd');
+      return [{ sealJson: sealJson('2026-10-12', 'SYNA'), insertedAt: 'a' }, { sealJson: sealJson('2026-10-13', 'HINDALCO'), insertedAt: '2026-10-14T03:00:00.000Z' }];
+    },
+    getBars: async (q) => { barQueries.push(q); return { bars: [{ sessionDate: '2026-10-13', open: '880', high: '890', low: '879', close: '886', volume: 5 }] }; },
+  };
   const provider = callsProviderFor(sealsStore, { now: () => t });
-  assert.deepEqual(await provider.latest(), { dataDate: '2026-10-13' }, 'the newest seal');
+  assert.deepEqual(await provider.latest(), {
+    dataDate: '2026-10-13', buying: [{ symbol: 'HINDALCO' }], selling: [], insertedAt: '2026-10-14T03:00:00.000Z',
+    bars: { HINDALCO: [{ date: '2026-10-13', high: '890', low: '879', close: '886' }] },
+  }, 'the newest seal, its insert time and each call\'s bars');
+  assert.deepEqual(barQueries, [{ instrumentKey: 'NSE:EQ:HINDALCO:EQ', from: '2026-08-29', to: '2026-10-13' }]);
   t = 59999;
   await provider.latest();
   assert.equal(reads, 1, 'read at most once a minute');
   t = 60000;
-  await provider.latest();
+  down = true;
+  await assert.rejects(provider.latest(), /store down/);
+  t = 60001;
+  assert.equal((await provider.latest()).dataDate, '2026-10-13', 'after a failed read the last good seal is kept for a minute, with no new read');
   assert.equal(reads, 2);
   assert.equal(callsProviderFor(null), null);
   assert.equal(callsProviderFor(sealsStore, { ruleSet: { constantsHash: null } }), null, 'nothing before the freeze');

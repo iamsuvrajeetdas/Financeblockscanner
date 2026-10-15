@@ -174,7 +174,8 @@ const intOrNull = (value) => (Number.isSafeInteger(value) ? value : null);
 
 /**
  * The latest seal's calls as plain JSON, each with its stock's last traded price from the live
- * store (null when it has none), or null without a seal. Text is cleaned like every payload string.
+ * store (null when it has none) and its recent daily bars, or null without a seal. Text is cleaned
+ * like every payload string.
  * @param {object | null} seal the parsed seal JSON (jobs/scan.js)
  * @param {object} store the live store
  */
@@ -187,10 +188,12 @@ export function callsJson(seal, store) {
       side, rank: intOrNull(call.rank), symbol: cleanText(call.symbol), zoneLow: cleanText(call.zoneLow), zoneHigh: cleanText(call.zoneHigh),
       baseDate: cleanText(call.baseDate), zoneDay: intOrNull(call.zoneDay), close: cleanText(call.close), volumeRatioHundredths: intOrNull(call.volumeRatioHundredths),
       now: quote === undefined ? null : { price: formatPrice(quote.lastPrice), at: quote.exchangeTime },
+      bars: (isObject(seal.bars) && Array.isArray(seal.bars[call.symbol]) ? seal.bars[call.symbol] : [])
+        .map((b) => ({ date: cleanText(b.date), high: cleanText(b.high), low: cleanText(b.low), close: cleanText(b.close) })),
     };
   };
   return {
-    dataDate: cleanText(seal.dataDate), sealedAt: cleanText(seal.sealedAt), ruleSetId: cleanText(seal.ruleSetId),
+    dataDate: cleanText(seal.dataDate), sealedAt: cleanText(seal.sealedAt), insertedAt: cleanText(seal.insertedAt), ruleSetId: cleanText(seal.ruleSetId),
     rows: [...seal.buying.map(row('buying')), ...seal.selling.map(row('selling'))],
   };
 }
