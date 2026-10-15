@@ -32,7 +32,7 @@ This file is the launch plan. On 14 Oct the plan in `market-xray/CALL_LEDGER_SPE
 
 Updated 15 Oct 2026, 16:50 IST. **Steps 0-11 are built: the scan seals live, and the ledger, the replay and the Calls tab run on real data.**
 
-- **Code:** branch `call-ledger-launch`, 9 commits on top of `main` (b65e526); not merged, and the last 2 (steps 8-11) are not pushed. 531 tests pass in all three time zones.
+- **Code:** branch `call-ledger-launch` on GitHub, 9 commits on top of `main` (b65e526), pushed on 15 Oct through a79a207; not merged. 531 tests pass in all three time zones.
 - **Live:**
   - Rule set `rs-720102371efd`, frozen at 2026-10-15T00:36:00+05:30 (`openBasisAllowed` true: five stocks' 13 Oct Kite opens matched NSE's).
   - First live seal: data day 14 Oct, sealed 15 Oct 13:18 IST, hash verified, coverage 213/213.
