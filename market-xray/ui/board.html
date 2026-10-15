@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0B110E">
+  <meta name="referrer" content="no-referrer">
+  <title>Market X-Ray · Calls</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="board.css">
+  <script type="module" src="board.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <h1 class="wordmark">Market X-Ray</h1>
+      <div class="feed-status" id="status">Loading the board</div>
+    </div>
+    <p class="notice" id="notice"></p>
+  </header>
+
+  <main class="page" id="page" aria-busy="true">
+    <div class="load-error" id="load-error" role="alert" hidden></div>
+    <div id="panel"></div>
+  </main>
+</body>
+</html>

@@ -120,13 +120,30 @@ export async function storedUniverse(store, onOrBefore, area = AREA) {
 }
 
 /**
- * Every member's DailyBarSeries from the store. A fingerprint mismatch refuses that stock
- * only (bars_refused); a stock with no stored series carries the universe's provenance.
- * @returns {Promise<{ series: Map<string, any>, refused: Map<string, { reasonCode: string, provenance: string }>, storedSeries: number }>}
+ * A DailyBarSeries from stored bar rows in date order: a bar whose close differs from the exchange close, or
+ * that is missing in source, is left out and listed as excluded.
+ */
+export function seriesFromRows({ id, instrument, rows, availableAt, provenance }) {
+  const left = (b) => b.closeCheck === 'differs' || b.missingInSourceSince !== null;
+  const excluded = rows.filter(left).map((b) => ({ date: b.sessionDate, reason: b.missingInSourceSince !== null ? 'missing_in_source' : 'close_differs' }));
+  return makeDailyBarSeries({
+    id, instrument, interval: 'day', priceBasis: 'source_adjusted',
+    bars: rows.filter((b) => !left(b)).map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume })),
+    ...(excluded.length > 0 ? { excluded } : {}),
+    availableAt, sourceId: HISTORY_SOURCE_ID, provenance, adjustmentNote: ADJUSTMENT_NOTE,
+  });
+}
+
+/**
+ * Every member's DailyBarSeries from the store, and its stored rows in date order. A fingerprint mismatch
+ * refuses that stock only (bars_refused); a stock with no stored series carries the universe's provenance.
+ * @returns {Promise<{ series: Map<string, any>, refused: Map<string, { reasonCode: string, provenance: string }>, storedSeries: number,
+ *   rows: Map<string, object[]> }>}
  */
 export async function loadSeries(store, { row, universe }, asOfMs) {
   const series = new Map();
   const refused = new Map();
+  const rowsBySymbol = new Map();
   let storedSeries = 0;
   for (const member of universe.members) {
     const key = memberInstrumentKey(member);
@@ -139,22 +156,16 @@ export async function loadSeries(store, { row, universe }, asOfMs) {
       refused.set(member.symbol, { reasonCode: 'bars_refused', provenance: state.provenance });
       continue;
     }
-    const usable = rows.filter((b) => b.closeCheck !== 'differs' && b.missingInSourceSince === null);
-    const excluded = rows.filter((b) => !usable.includes(b))
-      .map((b) => ({ date: b.sessionDate, reason: b.missingInSourceSince !== null ? 'missing_in_source' : 'close_differs' }));
     try {
-      series.set(member.symbol, makeDailyBarSeries({
-        id: `bars:${key}:${state.fingerprint}`, instrument: universeEquityInstrument(universe, member.symbol), interval: 'day', priceBasis: 'source_adjusted',
-        bars: usable.map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume })),
-        ...(excluded.length > 0 ? { excluded } : {}),
-        availableAt: state.fetchedAt, sourceId: HISTORY_SOURCE_ID, provenance: state.provenance, adjustmentNote: ADJUSTMENT_NOTE,
-      }));
+      series.set(member.symbol, seriesFromRows({ id: `bars:${key}:${state.fingerprint}`, instrument: universeEquityInstrument(universe, member.symbol), rows,
+        availableAt: state.fetchedAt, provenance: state.provenance }));
+      rowsBySymbol.set(member.symbol, rows);
     } catch (error) {
       if (knownCode(error) === null) throw error;
       refused.set(member.symbol, { reasonCode: 'bars_refused', provenance: state.provenance });
     }
   }
-  return { series, refused, storedSeries };
+  return { series, refused, storedSeries, rows: rowsBySymbol };
 }
 
 /** The freeze instant of a rule in IST words: '13 Oct 2026 00:00 IST'. */

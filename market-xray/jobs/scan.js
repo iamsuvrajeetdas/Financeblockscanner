@@ -60,6 +60,9 @@ export function sealHash(sealJson, prevHash) {
   return sha256Hex(`${sealJson}${prevHash}`);
 }
 
+/** The coin arm's i-th draw for a seal (src/ledger.js): the first 8 bytes of SHA-256 of `<hash>:<i>`, as a big-endian unsigned integer. */
+export const coinU = (hash, i) => BigInt(`0x${sha256Hex(`${hash}:${i}`).slice(0, 16)}`);
+
 /** SHA-256 of the rule set's canonical constants, and its id: 'rs-' plus the hash's first 12 hex characters. */
 export function ruleSetIdentity(ruleSet = RULE_SET) {
   const constantsHash = sha256Hex(canonicalJson(ruleSet.constants));
@@ -79,7 +82,7 @@ async function loadDay(store, onOrBefore, asOfMs, asOf) {
  * month (a missed login on its first weekday), the previous month's schedule ends with a null tick at the 1st of D's month, so
  * zones based in D's month read tick_unknown and older ones still resolve.
  */
-function ticksFor(members, D, kiteDir, print) {
+export function ticksFor(members, D, kiteDir, print) {
   const { master } = loadMaster(kiteDir, D);
   const month = D.slice(0, 7);
   const listed = master.days.some((d) => d.date.slice(0, 7) === month);

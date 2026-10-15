@@ -138,11 +138,15 @@ Complete public feature teardown and competitive research. Its older recommended
 
 Source snapshot SHA-256: `2e03174826f18d9970599fe7bf14a06d77dcf8a72616a6288fad725e724ff030`. Original research date: 11 October 2026; not newly reverified for this handoff.
 
+Not verbatim from 15 October 2026: a build note and the journal, multi-day and sizing rows were edited to describe the paper call ledger that was decided and built. Everything else is the 11 October text, and none of it was re-checked.
+
 <!-- BEGIN VERBATIM ARCHIVE A -->
 
 # Order Block teardown and Indian trading product opportunities
 
 Research date: 11 October 2026. Direction: personal use first, commercial later. Broker undecided.
+
+> **Build note (15 October 2026).** The product now seals, each morning, at most five buying and five selling calls from a scan of the 213-stock F&O universe, and keeps a private, forward-only paper ledger of them on read, beside random picks and a replay over three years of stored bars ([market-xray/STATUS.md](market-xray/STATUS.md)). It places no orders and imports no fills.
 
 **Recommendation:** build an explainable scanner-to-execution workflow whose distinctive feature is that it evaluates whether a setup is still tradable at the current price and intended size, then records what actually happened. A generic collection of indicators, footprint charts, and AI summaries already faces capable competitors.
 
@@ -208,11 +212,11 @@ These are documented in the [changelog](https://order-block.com/updates). They s
 
 | Documented feature | How it helps | Proposed improvement |
 |---|---|---|
-| Manual trade journal, P&L calendar, setup/habit tags | Connects behavior and results. | Import broker fills, attach pre-trade evidence, reconcile charges, and minimize manual fields. |
-| Multi-day entry/exit dates | Handles positions lasting more than one session. | Add partial fills, scale-ins/outs, linked legs, and position-level accounting. |
-| Position-sizing and risk education | Encourages consistent process. | Put account-aware sizing and limits inside the order workflow, with clearly stated gap/slippage risk. |
+| Manual trade journal, P&L calendar, setup/habit tags | Connects behavior and results. | Decided instead: a paper ledger of sealed scanner calls, each sealed before its outcome with its evidence, with charges per `costs-in-1` in paise and nothing typed by hand ([src/ledger.js](market-xray/src/ledger.js)). Broker fills are not imported. |
+| Multi-day entry/exit dates | Handles positions lasting more than one session. | Decided instead: one position per call, from the first auction after its seal to the close of the 5th full session after its data day, or an opposite call; no partial fills or scale-ins. |
+| Position-sizing and risk education | Encourages consistent process. | Decided instead: a fixed ₹1,00,000 per call on a fixed ₹50,00,000 accounting book, with no sizing advice and no orders. |
 
-Sources: [journal and sizing guide](https://order-block.com/blog/consistency-sizing-rr-journal), [updates](https://order-block.com/updates).
+Sources: [journal and sizing guide](https://order-block.com/blog/consistency-sizing-rr-journal), [updates](https://order-block.com/updates). The decided ledger: [NEXT_SESSION.md](NEXT_SESSION.md) and [market-xray/CALL_LEDGER_SPEC.md](market-xray/CALL_LEDGER_SPEC.md) §4-5.
 
 ### Website and commercial experience
 

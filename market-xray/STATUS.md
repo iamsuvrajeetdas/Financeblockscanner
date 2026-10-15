@@ -1,6 +1,6 @@
 # Market X-Ray — status
 
-Updated 2026-10-14. Contract version `2`.
+Updated 2026-10-15. Contract version `2`.
 
 ## In one paragraph
 
@@ -26,7 +26,24 @@ On real data, 15 Oct 2026:
 - A public demo on synthetic data only is at https://market-xray-demo.netlify.app.
 - Zones based in September read `tick_unknown` until D's 10-session window is all in October (about D = 16 Oct), because `data/kite` begins on 12 Oct.
 
-The ledger, the replay and the Calls tab (steps 8-11) are not built. A review on 15 Oct found three must-fix items, listed in `../NEXT_SESSION.md`.
+Built on 15 Oct (steps 8-11, rules LEDGER, REPLAY and BOARD):
+- review finding 3: without a list of D's month, the scan falls back to the previous month's ticks, so a missed login on a month's first weekday no longer seals that day empty;
+- `src/ledger.js`: every sealed call settled on read from the seals and the current bars (entry, exit, result, P&L and costs in paise, each arm's ₹50 lakh book), with a coin arm drawn from each seal's hash;
+- `npm run replay -- --store local|supabase`, written to `data/replay/<ruleSetId>.json`;
+- `npm run calls -- --store local|supabase`: the hash-chain check, the three sheets and `data/board.json`, shown by `ui/board.html` under `npm run ui`.
+
+On real data, 15 Oct 2026 (16:40 IST):
+- `npm run calls -- --store supabase`: hash chain verified (1 seal); the 14 Oct seal's 10 calls are awaiting entry at the 15 Oct close.
+- `npm run replay -- --store supabase` (3 min 10 s), over 740 data days from 13 Oct 2023 to 14 Oct 2026, with today's F&O list and the October 2026 ticks applied to past dates:
+
+| Entry | Arm | Closed calls | Correct | Mean per call, before → after costs | Return on the ₹50 lakh book, before → after costs |
+|---|---|---|---|---|---|
+| Next open | Scanner | 4,413 | 47.4% | +0.04% → −0.10% | +3.80% → −9.11% |
+| Next open | Random picks | 5,621 | 46.6% | −0.08% → −0.22% | −8.68% → −24.97% |
+| Seal day's close | Scanner | 4,607 | 47.3% | +0.04% → −0.11% | +3.50% → −10.01% |
+| Seal day's close | Random picks | 5,717 | 45.7% | −0.08% → −0.23% | −9.66% → −26.24% |
+
+Scanner minus random picks, after costs: +0.09% a seal day over 712 days (open entry), +0.11% over 714 (close entry). Costs use `costs-in-1`, whose rates are unverified.
 
 ## Milestone 1: open
 

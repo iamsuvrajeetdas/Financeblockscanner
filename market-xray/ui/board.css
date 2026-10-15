@@ -1,0 +1,16 @@
+/* The board (ui/board.html): tab and sheet buttons, then each sheet's blocks of headings, tables and lines. */
+.board-tabs, .board-sheets { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+.board-sheets { padding-bottom: 0.75rem; border-bottom: 1px solid var(--rule); }
+.board-button {
+  min-height: 2.75rem; padding: 0.25rem 1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 0.25rem; cursor: pointer;
+  font: 700 1rem/1.2 var(--condensed); letter-spacing: 0.06em; text-transform: uppercase;
+}
+.board-button[aria-pressed='true'] { border-color: var(--acid); color: var(--acid); }
+.board-block { margin: 1.25rem 0 0; }
+.board-heading { font: 500 0.9375rem/1.4 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.board-line { margin-top: 0.25rem; color: var(--muted); overflow-wrap: anywhere; }
+/* Ledger tables scroll sideways on a narrow screen instead of squeezing their numbers. */
+.board-scroll { overflow-x: auto; margin-top: 0.5rem; }
+.board-table { border-collapse: collapse; font-family: var(--mono); font-size: 0.875rem; min-width: 100%; }
+.board-table th { text-align: left; font: 400 0.75rem/1.3 var(--ui); color: var(--muted); padding: 0.25rem 1rem 0.25rem 0; vertical-align: bottom; }
+.board-table td { padding: 0.375rem 1rem 0.375rem 0; border-top: 1px solid var(--grid); vertical-align: baseline; }

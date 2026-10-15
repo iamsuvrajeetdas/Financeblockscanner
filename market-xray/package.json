@@ -26,6 +26,8 @@
     "bars:fetch": "node adapters/kite/daily-bars.js",
     "history": "node jobs/history.js",
     "scan": "node jobs/scan.js",
+    "replay": "node jobs/replay.js",
+    "calls": "node jobs/calls.js",
     "live": "node adapters/kite/live.js"
   }
 }

@@ -44,7 +44,7 @@ function domViolations(src, file) {
 }
 
 test('UI-20 every ui/ script follows the portability rules, importing only siblings and src/ modules', () => {
-  assert.deepEqual(JS_FILES, ['boot.js', 'copy.js', 'history-render.js', 'live-boot.js', 'live-copy.js', 'live-main.js', 'live-model.js', 'live-render.js',
+  assert.deepEqual(JS_FILES, ['board.js', 'boot.js', 'copy.js', 'history-render.js', 'live-boot.js', 'live-copy.js', 'live-main.js', 'live-model.js', 'live-render.js',
     'main.js', 'model.js', 'render.js', 'sections.js']);
   for (const file of JS_FILES) {
     const found = violations(read(file), `ui/${file}`, { importOk: uiImport, importRule: './<file>.js or ../src/<file>.js' });
