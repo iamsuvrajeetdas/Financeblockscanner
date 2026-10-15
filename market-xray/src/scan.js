@@ -53,10 +53,11 @@ export function dataDay(calendar) {
 /**
  * Scan the data day.
  * @param {{ asOf: string, calendar: object, stocks: { symbol: string, series?: object, error?: boolean }[],
- *   ticks: Record<string, { from: string, tick: string }[]>, constants: object }} args
+ *   ticks: Record<string, { from: string, tick: string | null }[]>, constants: object }} args
  *   calendar: the SessionCalendar of the usable series at asOf; stocks: one per universe member, with its
  *   DailyBarSeries, none (no bars) or error (its bars failed their check); ticks: each symbol's month tick
- *   schedule from the saved instrument lists; constants: RULE_SET.constants.
+ *   schedule from the saved instrument lists, where a null tick marks dates no list covers (tick_unknown);
+ *   constants: RULE_SET.constants.
  * @returns {{ dataDate: string, coverage: { members: number, withBar: number }, buying: object[], selling: object[],
  *   reasons: Record<string, { buying: { reason: string, rank?: number }, selling: { reason: string, rank?: number } }> }}
  */

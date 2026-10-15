@@ -63,9 +63,9 @@ test('DRIFT-5 the sources table matches sources.js: ids, statuses and providers'
   }
 });
 
-test('DRIFT-6 the claims table has the eleven claims and names known records and sources', () => {
+test('DRIFT-6 the claims table has the twelve claims and names known records and sources', () => {
   assert.deepEqual(claims.map((c) => c.Claim), ['Now price', 'Primary level', 'Visible orders', 'Reported institutional activity', 'Chart zone',
-    'Traded volume at price', 'Unusual volume', 'Futures context', 'Sector context', 'Past comparisons', 'Coverage line']);
+    'Traded volume at price', 'Unusual volume', 'Futures context', 'Sector context', 'Past comparisons', 'Coverage line', 'Paper call results']);
   const kinds = records.map(kindOf);
   for (const c of claims) {
     for (const k of ticks(c.Records)) assert.ok(kinds.includes(k), `${c.Claim} names unknown record ${k}`);

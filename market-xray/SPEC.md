@@ -45,6 +45,7 @@ Rule ids prefix test names, so a failing test points at its rule.
 | STREAM | `adapters/kite/stream.js` holds one read-only WebSocket (subscribe and full mode only). It reconnects with capped backoff after a close or 5 s of silence, resubscribes every token, stops at the session's 06:00 IST expiry, and refuses more than 3,000 instruments. |
 | SCAN | `scanDay` (`src/scan.js`, section 17) applies rules `zone-daily-1` and `gates-daily-1` to the data day D, the calendar's latest session that is not a confirmed short session. It returns at most five buying and five selling setups and the first failing gate of every stock and side. Every input is read as of D, never as of a stock's latest bar, so a short session after D or a later bar changes nothing. Prices compare exactly as BigInt at 8 decimals, and ranks cross-multiply volume and M2 in BigInt, with ties broken by symbol code units. Zone bounds round outward to the tick of the base session's month. The one rule set (`src/rule-sets.js`) and the cost table (`src/costs.js`) are listed in section 9. |
 | SEAL | `npm run scan` (`jobs/scan.js`, section 17) writes at most one seal per rule set and data day to `call_seals`. A seal is write-once (`already_sealed`), its text is `canonicalJson` (keys sorted, no whitespace, safe integers only, decimals as strings), and its hash is SHA-256 of that text followed by the previous seal's hash (64 zeros for the first), so each rule set's seals form one chain. The job never seals before the freeze or when the constants differ from the pinned hash, stops below 95% coverage, and makes no Kite call. |
+| LEDGER | `callLedger` (`src/ledger.js`, section 17) computes every sealed call's result on read from the seals and the current bars; nothing is stored, so a restated bar (a split during a hold) restates the result, never a fake loss. A call enters at the first full session on or after its seal's IST date: at the open when the later of `sealedAt` and the insert time is before 09:00 IST, else at the close before 15:15 IST, else never (`auction_before_seal`). It exits at the close of the 5th full session after D, or earlier at an opposite call's entry auction in the same arm; a same-side call while one is open is a `repeat` and opens nothing. A missing bar, a bar missing in source or a close that differs moves that price to the next auction, labelled; a call whose entry bar is not final yet is `awaiting_entry`. Results are correct, incorrect or flat at ±2,500 ppm before costs. P&L and `costs-in-1` costs are integer paise (CALL_LEDGER_SPEC.md §5), and each arm's ₹50 lakh book is valued at every full session's close, before and after costs. The coin arm draws as many stocks per side from those passing G1 and G2, by Fisher-Yates on SHA-256 of the seal's hash, so it is fixed at seal time. |
 | SERVE | `npm run live` serves `ui/`, `src/` and same-origin JSON and event-stream endpoints on 127.0.0.1 only. It refuses foreign Host and Origin headers and cross-site fetches; `--tailnet-host <machine>.<tailnet>.ts.net` admits that one Tailscale name and its `https://` origin as well, so `tailscale serve` can forward the page privately to the account holder's own devices, while the server still binds 127.0.0.1. It serves only whitelisted files, writes nothing, and never sends a key or token to the page. The coverage line counts only quotes that are current at the payload's `asOf` and every excluded record, listed or not; a session Kite ends early reads as expired, with or without the stream. |
 
 Further rules:
@@ -185,7 +186,10 @@ Everything below is exported from `src/index.js`. Context arguments are one obje
 | costs | `COSTS` | constant | cost table `costs-in-1` (section 9) | — |
 | canonical | `canonicalJson` | `canonicalJson(value)` | the canonical JSON text a seal hashes | `bad_type` (a fraction, undefined, a BigInt or a function) |
 | scan | `dataDay` | `dataDay(calendar)` | the calendar's latest session that is not a confirmed short session, or null | `unvalidated_record` |
-| scan | `scanDay` | `scanDay({asOf, calendar, stocks, ticks, constants})`; `stocks` is one `{symbol, series?, error?}` per member, `ticks` each symbol's month tick schedule | plain JSON `{dataDate, coverage, buying, selling, reasons}` (section 17) | `ctx_required`, `unknown_ctx_key`, `bad_type` (no full session), `unvalidated_record` |
+| scan | `scanDay` | `scanDay({asOf, calendar, stocks, ticks, constants})`; `stocks` is one `{symbol, series?, error?}` per member, `ticks` each symbol's month tick schedule, where a null tick marks dates no list covers | plain JSON `{dataDate, coverage, buying, selling, reasons}` (section 17) | `ctx_required`, `unknown_ctx_key`, `bad_type` (no full session), `unvalidated_record` |
+| ledger | `callLedger` | `callLedger({asOf, seals, bars, calendar, constants, costs, u?})`; `seals` are `{seal, hash, insertedAt}` in data-day order, `bars` each symbol's stored bar rows, `u(hash, i)` the coin arm's 64-bit draws (no coin arm without it) | plain JSON `{asOf, scanner: {calls, days}, coin}` (section 17) | `ctx_required`, `unknown_ctx_key`, `unvalidated_record`, `bad_price` |
+| ledger | `coinDraw` | `coinDraw({seal, u})` | the coin arm of one seal, `{buying, selling}` symbols | `bad_enum` (fewer stocks passed G1 and G2 than the scanner picked) |
+| ledger | `summarizeLedger` | `summarizeLedger({ledger})` | per arm the counts, the mean and median return per closed call before and after costs and the latest return on the book; `paired`, the scanner against the coin arm | `ctx_required` |
 
 Display strings are plain text. Renderers must insert them with `textContent`, never as HTML. Records are plain data and can cross a worker or HTTP boundary as JSON; the receiver must call `reviveRecord` before using them.
 
@@ -667,13 +671,14 @@ A record that fails its constructor keeps its `ContractError` code (for example 
 
 ## 17. Slice 5 scan and call seals
 
-`CALL_LEDGER_SPEC.md` §3.1-3.2 is the design record, cut to the launch scope in `../NEXT_SESSION.md`, which wins where the two differ. The scan is pure (PORT); the job reads the store, seals and makes no Kite call (SCAN, SEAL). The ledger, the replay and the Calls tab are not built yet.
+`CALL_LEDGER_SPEC.md` §3.1-3.2 is the design record, cut to the launch scope in `../NEXT_SESSION.md`, which wins where the two differ. The scan and the ledger are pure (PORT); the job reads the store, seals and makes no Kite call (SCAN, SEAL, LEDGER). The replay and the Calls tab are not built yet.
 
 | Module | Role |
 |---|---|
 | `src/rule-sets.js`, `src/costs.js` | `RULE_SET` and `COSTS` (section 9) |
 | `src/scan.js` | `scanDay` and `dataDay` |
 | `src/canonical.js` | `canonicalJson` |
+| `src/ledger.js` | `callLedger`, `coinDraw` and `summarizeLedger` (LEDGER) |
 | `jobs/scan.js` | `npm run scan -- --store local\|supabase [--dry-run]` |
 
 Gates, in order. Each stock and side records its first failing gate; G1-G3 and G6 apply to both sides of a stock.
@@ -692,8 +697,17 @@ A base session B is a full session 1 to 10 full sessions before D whose volume i
 **Seal.** `jobs/scan.js` builds `{dataDate, sealedAt, ruleSetId, constantsHash, universeDate, coverage: {members, withBar}, buying, selling, reasons, prevHash}`. Each call holds `rank`, `symbol`, `zoneLow`, `zoneHigh`, `baseDate`, `zoneDay`, `close` and `volumeRatioHundredths`; `reasons` holds every member's `{reason, rank?}` for each side. The stored `seal_json` is `canonicalJson(seal)`, and `hash` is SHA-256 of `seal_json` followed by `prevHash`, the previous seal's hash of the same rule set (64 zeros for the first). The job does the following:
 - D is the latest full session whose bars are final.
 - The universe is D's snapshot, or the latest one at most 3 days older.
-- Ticks come from the saved lists in `data/kite`; a member that no list of D's month holds reads `tick_unknown`, and a missing month is warned about.
+- Ticks come from the saved lists in `data/kite`; a member that no list holds reads `tick_unknown`. Without a list of D's month (a missed login on its first weekday), the previous month's schedule ends with a null tick at the 1st of D's month, so zones based in D's month read `tick_unknown` and older ones still resolve; the missing month is warned about.
 - It stops below 95% coverage, telling you to run `bars:fetch -- --reconcile`.
 - An already sealed day is printed and the job exits 0.
 - It never seals before the freeze, after a constants change, or a day older than the rule set's latest seal.
 - `--dry-run` writes nothing and works before the freeze.
+
+**Ledger.** `callLedger` returns, per arm (`scanner`, and `coin` when the job passes the draws), `calls` in seal, side and rank order and `days`. A call is `{dataDate, side, rank, symbol, status}` with:
+- `status` `awaiting_entry` (its entry bar is not final yet, or no valid price has come since `due`), `not_entered` (`reason` `auction_before_seal`, or `horizon_passed` when no valid price came before its horizon), `repeat` (`repeatOf`, the data day of the open call), `open` or `closed`;
+- `entry` and `exit` as `{date, auction, price}`, with `movedFrom` when the price moved from an unavailable auction, and the exit's `reason` `horizon` or `opposite_call`;
+- for an open call, `mark`: its latest valid close since entry;
+- `returnPpm`, `pnlPaise`, `costPaise: {entry, exit}`, `netPaise`, `afterCostReturnPpm` and, when closed, `result` `correct`, `incorrect` or `flat`. An open call's figures are at its mark, with the exit leg's cost estimated there;
+- `adjusted: {sealedClose, close}` when D's close today differs from the sealed close (a split or bonus restated the bars).
+
+Each `days` row is a full session from the arm's first entry: `{date, open, realisedPaise, openPaise, cumulativePaise, returnOnBookPpm}`, each money figure `{before, after}` costs. The entry leg's cost is realised at entry and the exit leg's at exit, estimated at the mark while open. Returns are paper results on the equity bars, not fills.

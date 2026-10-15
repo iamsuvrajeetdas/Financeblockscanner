@@ -26,22 +26,22 @@ const GOLDEN = {
   prevHash: GENESIS_HASH,
 };
 
-/** SYNA's rows with a bullish base on 07 Oct (zone 880.00–889.00) under its 886.00 close of 12 Oct. */
-function rowsOf(k, sessions) {
+/** SYNA's rows with a bullish base on 07 Oct, or on `baseDate` (zone 880.00–889.00), under its 886.00 close of 12 Oct. */
+function rowsOf(k, sessions, baseDate = '2026-10-07') {
   return memberRows(k, sessions).map((r) => {
     if (MEMBERS[k].symbol !== 'SYNA') return r;
-    if (r.date === '2026-10-07') return { ...r, open: '881.00', high: '890.00', low: '880.00', close: '889.00', volume: 10000000 };
+    if (r.date === baseDate) return { ...r, open: '881.00', high: '890.00', low: '880.00', close: '889.00', volume: 10000000 };
     if (r.date === '2026-10-08') return { ...r, open: '889.00', high: '892.00', low: '885.00', close: '890.00' };
     return r;
   });
 }
 
 /** Write every member's bars through `through` (none of D for the members in `gaps`), as bars:fetch leaves them. */
-async function fetchThrough(store, through, version, { gaps = [] } = {}) {
+async function fetchThrough(store, through, version, { gaps = [], baseDate } = {}) {
   const fetchedAt = `${through === '2026-10-12' ? '2026-10-13' : '2026-10-14'}T08:30:00+05:30`;
   for (const [k, m] of MEMBERS.entries()) {
     const sessions = SESSIONS.filter((d) => d >= '2023-10-12' && d <= through && !(gaps.includes(m.symbol) && d === through));
-    const bars = rowsOf(k, sessions).map((r) => ({ sessionDate: r.date, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume, closeCheck: 'unchecked',
+    const bars = rowsOf(k, sessions, baseDate).map((r) => ({ sessionDate: r.date, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume, closeCheck: 'unchecked',
       missingInSourceSince: null, revision: 1, firstRetrievedAt: fetchedAt, retrievedAt: fetchedAt, runId: RUN, provenance: 'synthetic' }));
     await store.replaceSeries({ bars, state: {
       instrumentKey: `NSE:EQ:${m.symbol}:EQ`, symbol: m.symbol, instrumentToken: m.token, currentVersion: version, fingerprint: barsFingerprint(bars),
@@ -50,14 +50,14 @@ async function fetchThrough(store, through, version, { gaps = [] } = {}) {
   }
 }
 
-/** A local store of the synthetic universe of 12 Oct with bars through 12 Oct, and the 12 Oct instrument lists in a kite folder. */
-async function seeded({ at = '2026-10-13T09:00:00+05:30', universes = ['2026-10-12'], gaps = [] } = {}) {
+/** A local store of the synthetic universe of 12 Oct with bars through 12 Oct, and the 12 Oct (or `listsAt`) instrument lists in a kite folder. */
+async function seeded({ at = '2026-10-13T09:00:00+05:30', universes = ['2026-10-12'], gaps = [], baseDate, listsAt = '2026-10-12T20:15:00+05:30' } = {}) {
   const clock = makeClock(at);
   const store = makeLocalStore({ dir: testTempDir('scan-'), now: clock.now });
   for (const date of universes) await store.putUniverseSnapshot(universeRowFor(syntheticUniverse(date), 'synthetic'));
-  await fetchThrough(store, '2026-10-12', 1, { gaps });
+  await fetchThrough(store, '2026-10-12', 1, { gaps, baseDate });
   const kiteDir = testTempDir('kite-');
-  for (const [exchange, rows] of [['NSE', NSE_ROWS], ['NFO', NFO_ROWS]]) writeListFiles({ dir: kiteDir, exchange, text: csvOf(rows), retrievedAt: '2026-10-12T20:15:00+05:30' });
+  for (const [exchange, rows] of [['NSE', NSE_ROWS], ['NFO', NFO_ROWS]]) writeListFiles({ dir: kiteDir, exchange, text: csvOf(rows), retrievedAt: listsAt });
   const lines = [];
   const run = (argv, over = {}) => main({ argv, env: {}, print: (l) => lines.push(l), now: clock.now, store, kiteDir, ...over });
   return { clock, store, lines, run, kiteDir };
@@ -110,7 +110,7 @@ test('SEAL-3 npm run scan: a dry run prints the lists and writes nothing; an unf
 
   w.lines.length = 0;
   const unlisted = await w.run(['--dry-run'], { kiteDir: testTempDir('kite-empty-'), ruleSet: UNFROZEN });
-  assert.match(w.lines[0], /^Warning: no instrument list of 2026-10 in .*every zone reads tick_unknown/);
+  assert.match(w.lines[0], /^Warning: no instrument list of 2026-10 in .*zones based in 2026-10 read tick_unknown/);
   assert.deepEqual([unlisted.seal.buying, unlisted.seal.reasons.SYNA.buying], [[], { reason: 'tick_unknown' }]);
 });
 
@@ -155,4 +155,15 @@ test('SEAL-5 coverage below 95% stops the scan; the universe is D\'s own snapsho
   const stale = await seeded({ at: '2026-10-13T09:00:00+05:30', universes: ['2026-10-08'] });
   assert.deepEqual(await stale.run(['--dry-run']), { ok: false, sealed: false });
   assert.equal(stale.lines.at(-1), 'universe-2026-10-08 is neither 2026-10-12\'s snapshot nor one at most 3 days older: run npm run bars:fetch -- --store local, then scan again.');
+});
+
+test('SEAL-6 without a list of D\'s month, zones based in the month before resolve and zones based in D\'s month read tick_unknown', async () => {
+  // A missed login on a month's first weekday leaves only the previous month's lists: September's, for a scan of 12 Oct.
+  const september = await seeded({ listsAt: '2026-09-30T20:15:00+05:30', baseDate: '2026-09-30' });
+  const dry = await september.run(['--dry-run']);
+  assert.match(september.lines[0], /^Warning: no instrument list of 2026-10 in .*zones based in 2026-10 read tick_unknown/);
+  assert.deepEqual(dry.seal.buying.map((c) => [c.symbol, c.zoneLow, c.zoneHigh, c.baseDate, c.zoneDay]), [['SYNA', '880.00', '889.00', '2026-09-30', 8]],
+    'a September base rounds to September\'s tick');
+  const october = await seeded({ listsAt: '2026-09-30T20:15:00+05:30' });
+  assert.deepEqual((await october.run(['--dry-run'])).seal.reasons.SYNA.buying, { reason: 'tick_unknown' }, 'an October base has no tick yet');
 });

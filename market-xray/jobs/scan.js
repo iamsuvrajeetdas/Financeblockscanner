@@ -74,16 +74,21 @@ async function loadDay(store, onOrBefore, asOfMs, asOf) {
   return { universe: stored.universe, series, refused, calendar, D: calendar === null ? null : dataDay(calendar) };
 }
 
-/** Each member's month tick schedule from the saved lists; a member no list of D's month holds gets none (tick_unknown). */
+/**
+ * Each member's month tick schedule from the saved lists; a member no list holds gets none (tick_unknown). Without a list of D's
+ * month (a missed login on its first weekday), the previous month's schedule ends with a null tick at the 1st of D's month, so
+ * zones based in D's month read tick_unknown and older ones still resolve.
+ */
 function ticksFor(members, D, kiteDir, print) {
   const { master } = loadMaster(kiteDir, D);
-  if (!master.days.some((d) => d.date.slice(0, 7) === D.slice(0, 7))) {
-    print(`Warning: no instrument list of ${D.slice(0, 7)} in ${kiteDir}, so every zone reads tick_unknown. Run npm run kite:instruments.`);
-  }
+  const month = D.slice(0, 7);
+  const listed = master.days.some((d) => d.date.slice(0, 7) === month);
+  if (!listed) print(`Warning: no instrument list of ${month} in ${kiteDir}, so zones based in ${month} read tick_unknown. Run npm run kite:instruments.`);
   const ticks = {};
   for (const { symbol } of members) {
     try {
-      ticks[symbol] = monthTickSchedule(master, `NSE:${symbol}`, D).map((e) => ({ from: e.from, tick: formatPrice(e.tick) }));
+      const schedule = monthTickSchedule(master, `NSE:${symbol}`, listed ? D : addDays(`${month}-01`, -1)).map((e) => ({ from: e.from, tick: formatPrice(e.tick) }));
+      ticks[symbol] = listed ? schedule : [...schedule, { from: `${month}-01`, tick: null }];
     } catch (error) {
       if (!(error instanceof ContractError)) throw error;
     }
