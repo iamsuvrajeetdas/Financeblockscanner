@@ -8,7 +8,7 @@ Slices 1 and 2 (evidence core and demo screen) are as before. A parallel build o
 
 **Nothing on the demo screen (`npm run ui`) is real.** Its Past comparisons come from synthetic demo history. Real history and live data can appear only in the live lookup (`npm run live`, `ui/live.html`), and only after the user steps below.
 
-## Slice 5 scan and call seals (built 14-15 Oct 2026; first live seal due the morning of 15 Oct)
+## Slice 5 scan and call seals (built 14-15 Oct 2026; sealing live since 15 Oct)
 
 The launch plan is `../NEXT_SESSION.md` (SPEC.md §9 and §17, rules SCAN and SEAL):
 - the rule set `src/rule-sets.js`, frozen at 2026-10-15T00:36:00+05:30 as `rs-720102371efd`, and the cost table `src/costs.js`;
@@ -18,14 +18,15 @@ The launch plan is `../NEXT_SESSION.md` (SPEC.md §9 and §17, rules SCAN and SE
 - `npm run scan -- --store local|supabase [--dry-run]`;
 - the morning chain: bars and the scan from 08:02 IST, then the lists, the universe and history from 09:00.
 
-On real data, 15 Oct 2026, 00:30 IST:
+On real data, 15 Oct 2026:
 - Migration 002 is applied to Supabase; `storage:check` passes with RLS on 8/8 tables.
-- `bars:fetch` stored the 13 Oct bars of all 213 stocks.
-- `npm run scan -- --store supabase --dry-run` scanned D = 13 Oct with coverage 213/213 and found 2 buying and 3 selling setups.
-- The launchd morning job now runs from `~/code/Financeblockscanner` with `MX_STORE=supabase`.
-- No seal exists yet. Zones based in September read `tick_unknown` until D's 10-session window is all in October (about D = 16 Oct), because `data/kite` begins on 12 Oct.
+- The launchd morning job runs from `~/code/Financeblockscanner` with `MX_STORE=supabase`.
+- **First live seal:** data day 14 Oct, sealed 13:18 IST, hash verified, coverage 213/213, with 5 buying and 5 selling calls. That morning had no login, so the chain was run by hand after 13:13.
+- `npm run live -- --store supabase` lists the latest seal's calls with live prices, at http://127.0.0.1:4175/ui/live.html. `--tailnet-host` opens it privately on your own phone through Tailscale.
+- A public demo on synthetic data only is at https://market-xray-demo.netlify.app.
+- Zones based in September read `tick_unknown` until D's 10-session window is all in October (about D = 16 Oct), because `data/kite` begins on 12 Oct.
 
-The ledger, the replay and the Calls tab (steps 8-11) are not built.
+The ledger, the replay and the Calls tab (steps 8-11) are not built. A review on 15 Oct found three must-fix items, listed in `../NEXT_SESSION.md`.
 
 ## Milestone 1: open
 

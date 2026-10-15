@@ -1,166 +1,99 @@
-# Next session: start here (updated 14 Oct 2026, 22:45 IST)
+# Next session: start here (updated 15 Oct 2026, 14:35 IST)
 
 ## Prompt to paste into the next session
 
-Start the session in `~/code/Financeblockscanner` if it exists. Otherwise start it in this folder, never in its parent `New project`, which has no commits.
+Start the session in `~/code/Financeblockscanner`, never in `~/Documents/New project`: it is iCloud-managed and hangs on git, tests and some file reads.
 
 ```text
-Build the Market X-Ray launch, steps 0-7 of NEXT_SESSION.md (repo iamsuvrajeetdas/Financeblockscanner). Use ponytail mode: the smallest change that fully works.
+Build the Market X-Ray launch steps 8-11 of NEXT_SESSION.md (repo iamsuvrajeetdas/Financeblockscanner, branch call-ledger-launch), after fixing review findings 1-3 listed there. Use ponytail mode: the smallest change that fully works.
 
-Read first: NEXT_SESSION.md (the plan; where it differs from the spec, it wins). Then read market-xray/CALL_LEDGER_SPEC.md §3.1-3.2, §3.7, §4-5 and §7 for the rules. Skip the spec's review record and §13. From plans/call-ledger/VERIFICATION.md, apply only the fixes NEXT_SESSION.md keeps: A2, A13, A15 and U1.
+Work only in ~/code/Financeblockscanner on branch call-ledger-launch. Never run git, npm test or file reads in ~/Documents/New project. Don't switch branches in the clone: the 07:45 launchd morning job runs from its working tree and seals every weekday.
 
-Step 0, before anything else. The original copy at ~/Documents/New project/Market-X-Ray-Fresh-Session-Handoff sits in iCloud-managed Documents with evicted files: git status, git fetch and some file reads hang there. Never run git or tests in it. If you are not already in ~/code/Financeblockscanner:
-- Clone https://github.com/iamsuvrajeetdas/Financeblockscanner.git to ~/code/Financeblockscanner over https (an ssh fetch hung).
-- Copy these four files from the old folder, unless main already has them: NEXT_SESSION.md, START_HERE.md, market-xray/CALL_LEDGER_SPEC.md and market-xray/plans/call-ledger/VERIFICATION.md.
-- Also copy market-xray/data/. It is gitignored and readable.
-- Run npm test in market-xray. 498 tests must pass in each of the three time zones.
-- Commit the copied docs on a new branch.
+Read first: NEXT_SESSION.md (the plan; where it differs from the spec, it wins): its Status, "Review findings to fix first" and steps 8-11. Then market-xray/CALL_LEDGER_SPEC.md §4-5 and §7 for the ledger rules, and market-xray/SPEC.md §9 and §17 for what is built.
 
-Then build steps 1-7 in order, each with its tests:
-1. constants (src/rule-sets.js, src/costs.js, SPEC §9);
-2. the pure scan (src/scan.js) with the listed fixtures;
-3. canonical JSON and the seal, hashed with node:crypto in the job;
-4. migration 002 (one call_seals table), the 902 rollback, and putSeal/getSeals in both stores;
-5. npm run scan -- --store local|supabase [--dry-run];
-6. four more steps in adapters/kite/morning.js refresh();
-7. the freeze.
-
-Stop and ask the user at three points:
-- Before applying migration 002: show the full SQL, and apply it through the Supabase connector only after a yes.
-- Before reinstalling the launchd morning job from the new folder (npm run kite:morning -- --install).
-- Before the freeze: show the dry-run counts from the Supabase store (counts only, never returns), and the open-check result that sets openBasisAllowed. The user approves frozenAt.
+First fix review findings 1-3, each with its test (finding 3 before 2 Nov). Then build steps 8-11 in order, each with its tests:
+8. src/ledger.js (pure);
+9. npm run replay -- --store supabase (jobs/replay.js). Before building it, ask the user how to treat ticks for months before October: data/kite only starts on 12 Oct;
+10. the Calls tab (npm run calls, data/board.json, ui/board.html);
+11. docs.
 
 Rules:
+- Rule set rs-720102371efd is frozen (src/rule-sets.js): never edit its constants. Costs (src/costs.js) apply on read and may change.
 - Ship SPEC.md and DATA_CONTRACT.md updates in the same commit as the code; DRIFT-7, DRIFT-9 and DRIFT-10 fail otherwise.
 - src stays pure: no node: imports, and every function takes asOf.
 - Never push or merge without the user's yes.
 
-Context: Kite access ends 12 Nov unless renewed, and the renewal decision is due about 5 Nov. The user logs in to Kite by 08:45 IST. The first live seal is the next weekday morning after steps 5-7 land. Supabase holds about 1.56 lakh daily bars for the 213-stock universe.
+Context: Kite access ends 12 Nov unless renewed; the renewal decision (about 5 Nov) rests on the replay. The first live seal is data day 14 Oct, sealed 15 Oct 13:18 IST, so its calls enter at the 15 Oct close and exit about 22 Oct: the ledger must land before then.
 
 Done when:
-- npm run scan -- --store supabase --dry-run prints real setups;
-- all tests pass in the three time zones;
-- the work is committed on a branch;
-- the Status section of NEXT_SESSION.md says what is built and that steps 8-11 come next.
+- review findings 1-3 are fixed, each with a test;
+- the ledger fixtures pass: HINDALCO (§7), a 1:2 split during a hold, an opposite call, a repeat, a Friday seal and "awaiting entry";
+- npm run replay -- --store supabase writes data/replay/rs-720102371efd.json with the survivorship label;
+- npm run calls -- --store supabase prints the three sheets, checks the hash chain and writes data/board.json, which ui/board.html shows;
+- all tests pass in the three time zones, the work is committed on call-ledger-launch, and the Status section of this file says what is built.
 ```
 
-This file is the launch plan. On the evening of 14 Oct the plan in `market-xray/CALL_LEDGER_SPEC.md` was cut down to the smallest version that seals real calls and shows their results. **Where this file and the spec disagree, this file wins.**
-
-Use the spec only as the reference for the rules themselves:
-- §3.1-3.2: zones, gates and rank;
-- §3.7: constants;
-- §4-5: entry, exit, result, return and costs;
-- §7: the HINDALCO example.
-
-Its storage, chain, verify, resettle and board-server designs (§3.3-3.6, §3.8, §6.3-6.6, the server parts of §9, the §11 order and §13) are not the launch plan.
+This file is the launch plan. On 14 Oct the plan in `market-xray/CALL_LEDGER_SPEC.md` was cut down to the smallest version that seals real calls and shows their results. **Where this file and the spec disagree, this file wins.** Use the spec only for the rules themselves: §4-5 (entry, exit, result, return and costs) and §7 (the HINDALCO example). Its storage, chain, verify, resettle and board-server designs (§3.3-3.6, §3.8, §6.3-6.6, the server parts of §9, the §11 order and §13) are not the launch plan.
 
 ## Status
 
-Updated 15 Oct 2026, 00:40 IST. The prompt above was for steps 0-7, which are done. **The next session builds steps 8-11** (ledger, replay, Calls tab, docs), before the first exit (about 5 sessions after the first seal) and before 5 Nov.
+Updated 15 Oct 2026, 14:35 IST. **Steps 0-7 are done and live. The next session fixes review findings 1-3, then builds steps 8-11.**
 
-- **Where:** `~/code/Financeblockscanner`, branch `call-ledger-launch` (not pushed; ask before pushing or merging). Work only in this clone. The launchd morning job runs from this working tree, so keep the branch checked out, or the job runs other code.
-- **Built, steps 1-7** (all tests pass in the three time zones):
-  - `src/rule-sets.js` and `src/costs.js`, listed in SPEC §9;
-  - the pure scan `src/scan.js`;
-  - `src/canonical.js` and the seal hash chain;
-  - migration 002 (`call_seals`) with its 902 rollback, and `putSeal`/`getSeals` in both stores;
-  - `npm run scan -- --store local|supabase [--dry-run]`;
-  - the morning chain (`REFRESH_STEPS` in `adapters/kite/morning.js`);
-  - the freeze: `rs-720102371efd`, frozen at 2026-10-15T00:36:00+05:30, `openBasisAllowed` true after the open check on five stocks' 13 Oct opens.
-
-  SPEC.md (rules SCAN and SEAL, §9, §17), DATA_CONTRACT.md, STORAGE.md, STATUS.md and README are updated.
-- **Live state, 15 Oct 00:40 IST:**
-  - Migration 002 is applied, and `storage:check` passes with RLS on 8/8 tables.
-  - Supabase holds bars through 13 Oct and universes for 13 and 14 Oct.
-  - The real dry-run scanned D = 13 Oct with coverage 213/213: 2 buying and 3 selling setups.
-  - The launchd job is reinstalled from the clone with `MX_STORE=supabase`.
-  - No seal exists yet.
-  - The demo screen is public at https://market-xray-demo.netlify.app (Netlify site `market-xray-demo`, team `iamsuvrajeetdas`), with synthetic data only.
-    - It is a static copy of `ui/` (the demo files) and `src/`, plus `_redirects` (`/ /ui/ 302`), deployed by hand with `netlify deploy --dir <copy> --site market-xray-demo --no-build --prod`.
-    - Never put Kite-derived data there: Kite's terms bar public display.
-    - Real data is only the live lookup, `npm run live -- --store supabase` after the 09:00 refresh, at http://127.0.0.1:4175/ui/live.html. On the phone it comes through Tailscale (`--tailnet-host`).
-- **First live seal:** the morning chain of Thu 15 Oct, after the login (by 08:45 IST), seals D = 14 Oct. If no seal shows, run `npm run scan -- --store supabase` by hand.
-- **Known limits:**
-  - Zones based in September read `tick_unknown`, because `data/kite` starts on 12 Oct; this clears by about D = 16 Oct.
-  - The replay (step 9) has no month ticks before October, so it needs a decision on ticks for past months.
-  - Loading the 213 series takes about 100 s, or twice that when the newest universe is newer than D.
-  - The Kite storage caveat (`storage:ack`) still names bars, snapshots, the run log and computed history, not seals.
+- **Code:** branch `call-ledger-launch` on GitHub, 6 commits on top of `main` (b65e526); not merged. 516 tests pass in all three time zones.
+- **Live:**
+  - Rule set `rs-720102371efd`, frozen at 2026-10-15T00:36:00+05:30 (`openBasisAllowed` true: five stocks' 13 Oct Kite opens matched NSE's).
+  - First live seal: data day 14 Oct, sealed 15 Oct 13:18 IST, hash verified, coverage 213/213.
+    - Buying: POLYCAB, TCS, HCLTECH, KPITTECH, BANKINDIA.
+    - Selling: JSWENERGY, TIINDIA, ADANIENSOL, JSWSTEEL, RBLBANK.
+  - Supabase is at migration 002, with RLS on 8/8 tables and bars through 14 Oct.
+  - The launchd morning job runs from the clone with `MX_STORE=supabase`.
+- **Links:**
+  - Live lookup with the sealed calls (this Mac): http://127.0.0.1:4175/ui/live.html. Start it after the 09:00 refresh with `npm run live -- --store supabase`.
+  - On the phone: needs Tailscale; then `npm run live -- --store supabase --tailnet-host <mac>.<tailnet>.ts.net` and `tailscale serve --bg 4175`.
+  - Public demo, synthetic data only: https://market-xray-demo.netlify.app.
+- **Not done:**
+  - The unattended 07:45 to 08:02 run hasn't sealed yet: there was no morning login on 14 or 15 Oct, and the 15 Oct chain was run by hand at 13:13.
+  - Tailscale isn't installed.
+  - Steps 8-11 aren't built.
 - Zerodha storage request: sent.
 
-## Blocker 0: build outside iCloud
+## Daily routine
 
-Done on 14-15 Oct, item 4 included (the morning job was reinstalled from the clone on 15 Oct).
+1. **By 08:45 IST:** log in to Kite on the page the 07:45 job opens. The job then runs `bars:fetch` and `scan` from 08:02, which seals that day's calls; a seal before 09:00 enters at the open. From 09:00 it refreshes the instrument lists, the universe and history.
+2. **After 09:00:** run `cd ~/code/Financeblockscanner/market-xray && npm run live -- --store supabase` and open http://127.0.0.1:4175/ui/live.html. The page lists the sealed calls with live prices, and each call opens its order book.
+3. **If the login was missed:**
+   1. Run `npm run kite:login` and log in on this Mac.
+   2. Run `MX_STORE=supabase npm run kite:morning`, before 15:15 IST so the calls enter at the close.
+   3. Start the live page.
 
-This repo sits under `~/Documents`, which iCloud manages. iCloud sync is disabled on this Mac, and about 250 files here are evicted placeholders, including `test/_support/*.js`, `package.json`, `SPEC.md` and 480 files under `.git`. Reading them can hang. On 14 Oct, `git status`, `git diff` and `git fetch` all hung, so tests can't be trusted here either.
+## Review findings to fix first
 
-1. Clone the repo outside Documents:
-   ```bash
-   git clone https://github.com/iamsuvrajeetdas/Financeblockscanner.git ~/code/Financeblockscanner
-   ```
-2. Copy the uncommitted files listed under Status into the clone, then copy `market-xray/data/` (instrument lists and universe snapshots; gitignored, not evicted). Commit.
-3. Run `npm test` in the clone. Done when it shows 498 tests passing in each time zone.
-4. Reinstall the morning job from the clone (`npm run kite:morning -- --install`). The installed job still runs from the Documents path.
+From the review of the branch on 15 Oct. Findings 1-3 come before steps 8-11.
 
-Secrets and settings live in `~/.config/market-xray`, so nothing else needs to move.
+| # | Fix | Where | Problem | Smallest fix |
+|---|---|---|---|---|
+| 1 | Must | `adapters/kite/live-server.js` `latestCalls`, `adapters/kite/live.js` `callsProviderFor` | The seal is cached only after a successful read. If Supabase is slow or down, every once-a-second price tick waits through the client's retries, so the live prices freeze although Kite is fine. | Cache the seal read for a minute in the server, success or failure, like `finalDateFor`. Keep the last good seal on failure. Delete the provider's own cache. |
+| 2 | Must | `ui/live-render.js` `renderCalls` | The panel rebuilds all its buttons with every payload, so keyboard focus is lost every second and a click during a redraw can miss. `renderLive` keeps focus; this panel doesn't. | When the same stocks are shown in the same order, update only the price lines. Add a fake-DOM test that focus survives a render. |
+| 3 | Must | `jobs/scan.js` `ticksFor` | With no instrument list of D's month, `monthTickSchedule` throws for every stock, so all zones read `tick_unknown` and the day is sealed with zero calls, for good. For example, a missed 2 Nov login means the 3 Nov scan seals 2 Nov empty, although its zones are all October's. | Fall back to the previous month's schedule, ending at the 1st of D's month (an entry with tick null), so October zones resolve and November ones still read `tick_unknown`. |
+| 4 | Should | `jobs/scan.js`, the `seal` object | `sealedAt` is taken when the job starts, 100-200 s before the write. Near 09:00 or 15:15 the page shows an earlier time than the real seal. The ledger's `max(sealedAt, inserted_at)` stays correct. | Take a fresh `now()` just before building the seal; one line. |
+| 5 | Nice | `adapters/storage/local-store.js` `putSeal` | Check-then-rename: two overlapping `--store local` scans can overwrite a seal. Supabase's keys already refuse this. | Write the final file with `{ flag: 'wx' }` and map EEXIST to `already_sealed`. |
+| 6 | Nice | `jobs/scan.js` `main` | A run after 09:00 loads all 213 series twice (about 200 s), because today's universe is newer than D. | Pick the first universe on or before `store.latestBarSession()` instead of today. |
 
-## Must, before the first seal (build in this order)
+## Done: steps 0-7 (14-15 Oct)
 
-1. **Constants.**
-   - `src/rule-sets.js` holds one rule set: the `zone-daily-1`, `gates-daily-1` and `call-swing-1` values from spec §3.7, without `minSealDays`, plus `frozenAt: null` and `constantsHash: null`.
-   - `src/costs.js` holds `costs-in-1` plus the user's brokerage and DP charge (default 0).
-   - Add the table to SPEC §9.
-   - `ruleSetId` is `rs-` plus the first 12 hex characters of the constants hash.
-2. **`src/scan.js`** (pure). It takes D, the universe members, each stock's bars up to D, the tick schedule and the constants. It returns at most 5 buying and 5 selling setups, and the first failing gate per stock and side.
-   - Rules: spec §3.1-3.2.
-   - Reuse `exact.js` (`ratioPpm`, `divRoundHalfAway`), the sum-of-two-middles `M2` from `features.js:257-268`, `calendar.js` (`buildSessionCalendar`, `confirmedShortIndexes`) and `bars.js` (`barFinalAt`).
-   - Build the volume context for D, never for the latest bar (VERIFICATION A2). A confirmed short session is never D and never counts.
-   - Use BigInt for the rank cross-multiplication and the G2 traded-value sum. Resolve the tick before choosing the zone.
-   - Fixtures:
-     - fewer than five setups, none, and `outside_shortlist`;
-     - a close on a rounded edge, `tick_unknown`, and a zone confirmed in the previous month;
-     - G6, both sides passing;
-     - Muhurat Monday 9 Nov: a scan run before 08:00 and one run after it give the same result;
-     - large volumes that Number arithmetic would mis-rank.
-   - Output is plain JSON. No new record kinds and no contract bump for launch.
-3. **Seal.**
-   - `src/canonical.js`: sorted keys, decimals as strings, no floats.
-   - The seal holds the data date, `sealedAt`, `ruleSetId`, `constantsHash`, the universe date, coverage, the calls (side, rank, symbol, zone bounds, base date, D's close and volume ratio), every stock's gate reasons, and `prevHash` (genesis is 64 zeros).
-   - `hash = sha256(canonical ‖ prevHash)`, computed in the job with `node:crypto`, as `adapters/kite/files.js` does.
-   - No arms in the seal. Add a golden-vector test.
-4. **Migration 002: one table.**
-   - `market_xray.call_seals`:
-     - columns `rule_set_id`, `data_date`, `seal_json` (the exact hashed text), `hash`, `prev_hash`, `sealed_at`, `inserted_at`;
-     - `inserted_at` is set by a `BEFORE INSERT` trigger, and an update-rejecting trigger blocks changes;
-     - primary key `(rule_set_id, data_date)`, plus unique `(rule_set_id, prev_hash)`;
-     - RLS and `service_role` only, like 001, and a `schema_migrations` row `'002'`.
-   - `902_drop_scan_calls.sql` drops the table and deletes the `'002'` row.
-   - Add `putSeal` (insert only; a duplicate fails with `already_sealed`) and `getSeals` to both stores and to the store contract test. `storage:check` goes from 7 to 8 tables.
-   - Show the user the SQL, then apply it through the Supabase connector only after a yes.
-5. **`npm run scan -- --store local|supabase [--dry-run]`** (`jobs/scan.js`).
-   - D is the latest full session with final bars.
-   - The universe is D's snapshot, or the latest one at most 3 days older.
-   - Coverage below 95% stops the scan with: "run `npm run bars:fetch -- --store … --reconcile`, then scan again".
-   - It refuses to seal while the rule set is unfrozen or its hash differs from the pinned one.
-   - An already-sealed day prints the seal and exits 0.
-   - It prints the lists, the rule set id and the hash. `--dry-run` writes nothing and works before the freeze.
-6. **Morning chain** in `adapters/kite/morning.js` `refresh()`. Steps, in order:
-   1. after the login, wait until 08:02 IST;
-   2. `bars:fetch`, then `scan`;
-   3. the existing list wait, then `instruments` and `universe`;
-   4. `history --universe`.
-
-   Details:
-   - The store comes from `MX_STORE` (set it in `kite-morning.command`).
-   - Keep `ok &&=`, so every step runs even after a failure. The existing failure notice stays.
-   - Add a step-order test to `kite-morning.test.js`.
-7. **Freeze.**
-   - Run `npm run scan -- --dry-run` and look only at the counts, never at returns.
-   - Then set `frozenAt` and `constantsHash` in `src/rule-sets.js` and commit.
-   - Freezing before any replay makes the whole stored history out-of-sample.
-
-Update SPEC (Public API, error codes, rule ids) and DATA_CONTRACT in the same commit as the code: drift tests DRIFT-7, DRIFT-9 and DRIFT-10 fail otherwise.
-
-**First live seal:** the next weekday morning after steps 5-7 land.
+- **0. Clone outside iCloud:** `~/code/Financeblockscanner`; `market-xray/data/` copied; the morning job was reinstalled from the clone.
+- **1. Constants:** `src/rule-sets.js` (one rule set) and `src/costs.js` (`costs-in-1`, brokerage and DP charge 0), listed in SPEC §9.
+- **2. Pure scan:** `src/scan.js` reads every input as of D (A2), with every listed fixture, including Muhurat Monday and the Number-tied volumes.
+- **3. Seal:** `src/canonical.js`; hash = SHA-256(canonical text followed by the previous hash), with a golden vector.
+- **4. Storage:** migration `002_scan_calls.sql` (`call_seals`, with a write-once trigger) and `902_drop_scan_calls.sql` (A13); `putSeal`/`getSeals` in both stores.
+  - The Supabase connector can't see project `zvxgvakamywpuqpwxjij`, so 002 was applied through the dashboard's SQL editor. The first two runs there reported Success but didn't commit; check `schema_migrations` after any run there.
+- **5. Scan job:** `npm run scan -- --store local|supabase [--dry-run]`.
+- **6. Morning chain:** `REFRESH_STEPS` in `adapters/kite/morning.js`.
+- **7. Freeze:** `rs-720102371efd`.
+- **Also:**
+  - `npm run live -- --tailnet-host` for private phone access.
+  - The sealed-calls panel on the live page.
+  - The Netlify demo: a static copy of `ui/` and `src/`, deployed by hand with `netlify deploy --dir <copy> --site market-xray-demo --no-build --prod`. Never put Kite-derived data there.
 
 ## Must, after the first seal (before its first exit, about 5 sessions later, and before 5 Nov)
 
@@ -184,6 +117,7 @@ Update SPEC (Public API, error codes, rule ids) and DATA_CONTRACT in the same co
     - `ui/board.html` shows the tabs [Setups | Calls]. Setups is the latest seal's lists; Calls is the three sheets.
     - It renders with `textContent` under the existing ui-static rules and is served by `npm run ui` at 127.0.0.1:4174.
     - A weekday with no seal shows "no seal".
+    - The live page (`npm run live`) already lists the latest seal's calls, without results. The board adds results, and it keeps working after Kite access ends.
 11. **Docs** as you go: SPEC, DATA_CONTRACT, STATUS, and a "Daily routine" section in README (in place of LEDGER.md). Archive A of `ORDERFLOW_KNOWLEDGE_BASE.md` (TASK.md item 6) comes last, as a minimal note per spec §11 step 10.
 
 ## Should, if time allows (cheap)
@@ -234,17 +168,20 @@ Update SPEC (Public API, error codes, rule ids) and DATA_CONTRACT in the same co
 
 ## User actions
 
-- **Thu 15 Oct, after login:**
-  - Close check: compare five stocks' 14 Oct closes with NSE.
-  - Open check: compare five stocks' 14 Oct opens with NSE's pre-open price. This sets `openBasisAllowed`, before the freeze.
-  - Cost rates and your brokerage and DP charge. These don't block sealing, because costs apply on read.
-- Approve the migration 002 SQL before it is applied.
-- Every weekday: log in to Kite by 08:45 IST.
-- About 5 Nov: decide on Kite renewal from the replay. Renew by 12 Nov.
-- If Zerodha refuses storage, `storage:purge` deletes the seals too. Export them first.
+- **Every weekday:** log in to Kite by 08:45 IST, then start the live page after 09:00 (Daily routine).
+- **Cost rates:** check `costs-in-1` and your brokerage and DP charge. Costs apply on read, so this never blocks sealing.
+- **Phone:** install Tailscale on the Mac and the phone if you want the live page there.
+- **Replay ticks:** decide how the replay treats ticks for months before October (step 9).
+- **About 5 Nov:** decide on Kite renewal from the replay, and renew by 12 Nov.
+- **If Zerodha refuses storage:** `storage:purge` deletes the seals too, so export them first.
 
 ## Known risks
 
 - A stock that leaves F&O during a hold (for example at the 27 Oct expiry) stops being fetched, so its open call shows "no bars since". Fix it if it happens, by fetching open-call symbols in `bars:fetch`.
 - `costs-in-1` rates are unverified until the user checks them, so after-cost figures are estimates until then.
 - The replay applies today's F&O list to past dates (survivorship bias), and the page labels it that way.
+- Zones based in a month without a saved list read `tick_unknown`. September-based zones clear by about D = 16 Oct; for month starts, see review finding 3.
+- The live page dies with the 06:00 IST session expiry and must be restarted each day after the 09:00 refresh.
+- The morning job runs whatever is checked out in `~/code/Financeblockscanner`.
+- The server logs that the 12 Oct instrument lists can't be dated: they lost their dates when they were copied on 14 Oct. They are harmless and unused.
+- The Kite storage caveat (`storage:ack`) names bars, snapshots, the run log and computed history, not seals.
