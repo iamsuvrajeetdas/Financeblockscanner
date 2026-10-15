@@ -3,7 +3,7 @@
 // and re-rendering the view from each payload. Same-origin requests only; no fixtures,
 // no timers and no clock: the server's payload carries the time shown.
 import { buildLiveView, buildUniverseView, readLivePayload, normalizeSymbol } from './live-model.js';
-import { renderLive, renderUniverse, renderHeader, renderMessage, renderServerLost, renderServerRetrying } from './live-render.js';
+import { renderLive, renderUniverse, renderHeader, renderMessage, renderServerLost, renderServerRetrying, renderCalls } from './live-render.js';
 import { LIVE_COPY } from './live-copy.js';
 
 const doc = document;
@@ -59,7 +59,9 @@ function follow(symbol) {
   stream.addEventListener('stock', (event) => {
     if (source !== stream) return;
     try {
-      renderLive(doc, buildLiveView(readLivePayload(JSON.parse(event.data))));
+      const view = buildLiveView(readLivePayload(JSON.parse(event.data)));
+      renderLive(doc, view);
+      renderCalls(doc, view.calls);
       clearError();
     } catch (error) {
       showError(error);
@@ -94,6 +96,13 @@ input.addEventListener('keydown', (event) => {
   show();
 });
 button.addEventListener('click', show);
+// A sealed call's button opens that stock, as if its ticker were typed.
+doc.getElementById('calls').addEventListener('click', (event) => {
+  const symbol = event.target && event.target.dataset ? event.target.dataset.symbol : undefined;
+  if (!symbol) return;
+  input.value = symbol;
+  show();
+});
 
 let reached = false;
 fetch(UNIVERSE_URL)
@@ -107,6 +116,7 @@ fetch(UNIVERSE_URL)
     watched = new Set(universe.symbols);
     renderUniverse(doc, universe.symbols);
     renderHeader(doc, universe.header, universe.notice);
+    renderCalls(doc, universe.calls);
     renderMessage(doc, LIVE_COPY.pick);
     input.disabled = false;
     button.disabled = false;

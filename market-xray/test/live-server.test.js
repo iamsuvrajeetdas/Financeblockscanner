@@ -12,7 +12,7 @@ import { request } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  SOURCE_IDS, PROPOSED_POLICY, makeInstrument, makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeSourceRegistry, unavailable, reviveRecord,
+  SOURCE_IDS, PROPOSED_POLICY, makeInstrument, makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeSourceRegistry, unavailable, reviveRecord, formatPrice,
 } from '../src/index.js';
 import { formatIstInstant } from '../src/time.js';
 import { FIXTURE_HISTORY } from '../src/history-fixtures.js';
@@ -20,7 +20,7 @@ import { HISTORY_RULE_VERSION } from '../src/comparison-definition.js';
 import {
   LIVE_HOST, LIVE_PORT, SSE, HISTORY_CACHE_MS, LIVE_PAYLOAD_VERSION, createLiveServer, livePayload, cleanText, missingHistory,
 } from '../adapters/kite/live-server.js';
-import { main, parseArgs, liveConnections, historyProviderFor } from '../adapters/kite/live.js';
+import { main, parseArgs, liveConnections, historyProviderFor, callsProviderFor } from '../adapters/kite/live.js';
 import { createLiveStore, BUILD } from '../adapters/kite/live-store.js';
 import { readLivePayload, buildLiveView } from '../ui/live-model.js';
 import { LIVE_COPY } from '../ui/live-copy.js';
@@ -686,3 +686,38 @@ test('SERVE-13 --tailnet-host adds exactly one Tailscale name and its https orig
   assert.deepEqual(calls[0].slice(0, 2), [0, '127.0.0.1']);
   await withServer({}, async (port) => assert.equal((await get(port, '/api/status', { headers: { Host: name } })).status, 421, 'refused unless asked for'));
 });
+
+test('SERVE-14 with a calls provider, /api/universe and every stock payload carry the latest sealed calls with Now prices; a failing provider only leaves them out', async () => {
+  const seal = {
+    dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', ruleSetId: 'rs-720102371efd', prevHash: '0'.repeat(64), reasons: {},
+    buying: [{ rank: 1, symbol: 'HINDALCO', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886', volumeRatioHundredths: 320 }],
+    selling: [{ rank: 1, symbol: 'M&M', zoneLow: '1000.0', zoneHigh: '1010.0', baseDate: '2026-10-08', zoneDay: 2, close: '1001', volumeRatioHundredths: 210 }],
+  };
+  await withServer({ callsProvider: { latest: async () => seal } }, async (port) => {
+    const universe = JSON.parse((await get(port, '/api/universe')).body);
+    assert.deepEqual(universe.calls.rows.map((r) => [r.side, r.rank, r.symbol, r.now]), [
+      ['buying', 1, 'HINDALCO', { price: formatPrice(QUOTE.lastPrice), at: QUOTE.exchangeTime }], ['selling', 1, 'M&M', null]]);
+    assert.deepEqual([universe.calls.dataDate, universe.calls.ruleSetId], ['2026-10-12', 'rs-720102371efd']);
+    assert.deepEqual(JSON.parse((await get(port, '/api/stock?symbol=HINDALCO')).body).calls, universe.calls);
+  });
+  await withServer({ callsProvider: { latest: async () => { throw new Error('store down'); } } }, async (port) => {
+    const res = await get(port, '/api/stock?symbol=HINDALCO');
+    assert.deepEqual([res.status, JSON.parse(res.body).calls], [200, undefined]);
+  });
+  await withServer({}, async (port) => assert.equal(JSON.parse((await get(port, '/api/universe')).body).calls, undefined));
+
+  let reads = 0;
+  let t = 0;
+  const sealsStore = { getSeals: async ({ ruleSetId }) => { reads += 1; assert.equal(ruleSetId, 'rs-720102371efd'); return [{ sealJson: '{"dataDate":"2026-10-12"}' }, { sealJson: '{"dataDate":"2026-10-13"}' }]; } };
+  const provider = callsProviderFor(sealsStore, { now: () => t });
+  assert.deepEqual(await provider.latest(), { dataDate: '2026-10-13' }, 'the newest seal');
+  t = 59999;
+  await provider.latest();
+  assert.equal(reads, 1, 'read at most once a minute');
+  t = 60000;
+  await provider.latest();
+  assert.equal(reads, 2);
+  assert.equal(callsProviderFor(null), null);
+  assert.equal(callsProviderFor(sealsStore, { ruleSet: { constantsHash: null } }), null, 'nothing before the freeze');
+});
+

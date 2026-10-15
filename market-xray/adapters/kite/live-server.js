@@ -2,6 +2,7 @@
 // files from ui/ and src/ and three same-origin JSON endpoints plus one event stream.
 // With tailnetHost it also answers that one Tailscale name and its https origin, as
 // `tailscale serve` forwards it, so the account holder's own devices reach it privately.
+// With a callsProvider, payloads also carry the latest sealed calls, each with its Now price.
 // Requests with a foreign Host (421) or Origin (403), cross-site fetches of /api/* (403)
 // and any method but GET (405) are refused. Payloads carry observed records as JSON, the
 // feed and coverage state, and the stock's cached past comparison read through an
@@ -10,7 +11,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROPOSED_POLICY, parseDate, istDate, evidenceState } from '../../src/index.js';
+import { PROPOSED_POLICY, parseDate, istDate, evidenceState, formatPrice } from '../../src/index.js';
 import { formatIstInstant } from '../../src/time.js';
 import { isUnsafeChar } from '../../src/errors.js';
 
@@ -135,7 +136,7 @@ function currentQuoteCount(store, asOf, policy) {
  * @param {{ store: object, feed: object, clock: { now: () => number }, symbol?: string | null, history?: object,
  *   registry: object, policy: object }} args store is a live store (createLiveStore) or the same interface
  */
-export function livePayload({ store, feed, clock, symbol = null, history, registry, policy }) {
+export function livePayload({ store, feed, clock, symbol = null, history, registry, policy, calls = null }) {
   const nowMs = clock.now();
   const summary = store.summary();
   const asOf = formatIstInstant(nowMs);
@@ -154,6 +155,7 @@ export function livePayload({ store, feed, clock, symbol = null, history, regist
     },
     stock: null,
   };
+  if (calls !== null) payload.calls = calls;
   if (symbol !== null && symbol !== undefined) {
     const found = store.stock(symbol);
     if (found !== null) {
@@ -168,6 +170,31 @@ export function livePayload({ store, feed, clock, symbol = null, history, regist
   return payload;
 }
 
+const intOrNull = (value) => (Number.isSafeInteger(value) ? value : null);
+
+/**
+ * The latest seal's calls as plain JSON, each with its stock's last traded price from the live
+ * store (null when it has none), or null without a seal. Text is cleaned like every payload string.
+ * @param {object | null} seal the parsed seal JSON (jobs/scan.js)
+ * @param {object} store the live store
+ */
+export function callsJson(seal, store) {
+  if (!isObject(seal) || !Array.isArray(seal.buying) || !Array.isArray(seal.selling)) return null;
+  const row = (side) => (call) => {
+    const found = store.stock(call.symbol);
+    const quote = found === null ? undefined : found.records.find((record) => record.kind === 'Quote');
+    return {
+      side, rank: intOrNull(call.rank), symbol: cleanText(call.symbol), zoneLow: cleanText(call.zoneLow), zoneHigh: cleanText(call.zoneHigh),
+      baseDate: cleanText(call.baseDate), zoneDay: intOrNull(call.zoneDay), close: cleanText(call.close), volumeRatioHundredths: intOrNull(call.volumeRatioHundredths),
+      now: quote === undefined ? null : { price: formatPrice(quote.lastPrice), at: quote.exchangeTime },
+    };
+  };
+  return {
+    dataDate: cleanText(seal.dataDate), sealedAt: cleanText(seal.sealedAt), ruleSetId: cleanText(seal.ruleSetId),
+    rows: [...seal.buying.map(row('buying')), ...seal.selling.map(row('selling'))],
+  };
+}
+
 /** Replace every given secret in a text (a last guard: payloads never hold one). */
 function withoutSecrets(text, secrets) {
   let out = text;
@@ -179,13 +206,14 @@ function withoutSecrets(text, secrets) {
  * Create the server. Nothing listens until listen().
  * @param {{ root?: string, store: object, feed?: object, clock?: { now: () => number }, registry: object,
  *   policyFor?: (nowMs: number) => object, historyProvider?: { connected: boolean, forSymbol: (symbol: string) => Promise<object | null>,
- *   latestFinalBarDate: () => Promise<string | null> } | null, host?: string, port?: number, tailnetHost?: string | null, sse?: typeof SSE,
+ *   latestFinalBarDate: () => Promise<string | null> } | null, callsProvider?: { latest: () => Promise<object | null> } | null,
+ *   host?: string, port?: number, tailnetHost?: string | null, sse?: typeof SSE,
  *   setIntervalImpl?: Function, clearIntervalImpl?: Function, secrets?: string[], log?: (line: string) => void }} options
  * @returns {{ listen: () => Promise<{ port: number }>, close: () => Promise<void> }}
  */
 export function createLiveServer(options = /** @type {any} */ ({})) {
   const {
-    root = ROOT, store, feed, clock = { now: () => Date.now() }, registry, policyFor = () => ({ ...PROPOSED_POLICY }), historyProvider = null,
+    root = ROOT, store, feed, clock = { now: () => Date.now() }, registry, policyFor = () => ({ ...PROPOSED_POLICY }), historyProvider = null, callsProvider = null,
     host = LIVE_HOST, port = LIVE_PORT, tailnetHost = null, sse = SSE, setIntervalImpl = (fn, ms) => setInterval(fn, ms),
     clearIntervalImpl = (id) => clearInterval(id), secrets = [], log = (line) => console.error(line),
   } = options;
@@ -255,8 +283,19 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
 
   async function payloadText(symbol) {
     const nowMs = clock.now();
-    const [policy, history] = await Promise.all([policyAt(nowMs), symbol === null ? undefined : historyFor(symbol, nowMs)]);
-    return withoutSecrets(JSON.stringify(livePayload({ store, feed, clock: { now: () => nowMs }, symbol, history, registry, policy })), secrets);
+    const [policy, history, calls] = await Promise.all([policyAt(nowMs), symbol === null ? undefined : historyFor(symbol, nowMs), latestCalls()]);
+    return withoutSecrets(JSON.stringify(livePayload({ store, feed, clock: { now: () => nowMs }, symbol, history, registry, policy, calls })), secrets);
+  }
+
+  /** The latest sealed calls with Now prices, or null; a store failure only leaves them out. */
+  async function latestCalls() {
+    if (callsProvider === null) return null;
+    try {
+      return callsJson(await callsProvider.latest(), store);
+    } catch (error) {
+      log(`kite-live: sealed calls not loaded (${cleanText(error && error.message) ?? 'unknown error'})`);
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------- responses
@@ -344,9 +383,11 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
     }
     if (path === '/api/universe') {
       const nowMs = clock.now();
+      const calls = await latestCalls();
       return sendJson(res, 200, {
         v: LIVE_PAYLOAD_VERSION, asOf: formatIstInstant(nowMs), date: store.summary().date,
         symbols: store.symbols().map(cleanText).filter((s) => s !== null), feed: feedJson(feed, nowMs, store.dayStatus()),
+        ...(calls === null ? {} : { calls }),
       });
     }
     if (path === '/api/stock' || path === '/api/events') {

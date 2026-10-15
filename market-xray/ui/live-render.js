@@ -49,6 +49,40 @@ function renderCoverage(doc, coverage) {
   );
 }
 
+// ---------------------------------------------------------------- sealed calls
+
+/**
+ * The sealed calls: a group per side, each row the rank, a button naming the stock (its
+ * data-symbol is what ui/live-main.js follows) and the Now, zone and close lines. Hidden without calls.
+ * @param {Document} doc
+ * @param {object | null} calls the view's calls
+ */
+export function renderCalls(doc, calls) {
+  const box = doc.getElementById('calls');
+  if (calls === null) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const groups = calls.groups.map((group) => {
+    const list = el(doc, 'ol', 'call-list');
+    list.append(...group.rows.map((row) => {
+      const pickButton = el(doc, 'button', 'call-pick', row.symbol);
+      pickButton.type = 'button';
+      pickButton.dataset.symbol = row.symbol;
+      const item = el(doc, 'li', 'call-row');
+      item.append(el(doc, 'span', 'call-rank', row.rank), pickButton, el(doc, 'span', 'call-now', row.now),
+        el(doc, 'span', 'call-line', row.zone), el(doc, 'span', 'call-line', row.close));
+      return item;
+    }));
+    const node = el(doc, 'div', 'call-group');
+    node.append(el(doc, 'h3', 'call-side', group.title), list);
+    return node;
+  });
+  box.replaceChildren(el(doc, 'h2', 'calls-title', calls.title), el(doc, 'p', 'calls-meta', calls.meta), ...groups, el(doc, 'p', 'item-note', calls.note));
+  box.hidden = false;
+}
+
 // ---------------------------------------------------------------- stock
 
 function checkNodes(doc, lines) {

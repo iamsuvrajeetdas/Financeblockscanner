@@ -16,6 +16,19 @@
 .show-button:disabled { cursor: default; color: var(--muted); }
 .coverage-line { overflow-wrap: anywhere; }
 
+/* Sealed calls: a group per side; each stock is a button that opens it below */
+.calls { max-width: 56rem; margin: 1.5rem 0 2rem; }
+.calls-title { font: 700 1.5rem/1.1 var(--condensed); letter-spacing: 0.03em; }
+.calls-meta { color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.call-group { margin-top: 1rem; }
+.call-side { font: 700 1rem/1.2 var(--condensed); letter-spacing: 0.03em; }
+.call-list { list-style: none; margin: 0.25rem 0 0; padding: 0; }
+.call-row { display: grid; grid-template-columns: 1.5rem auto 1fr; gap: 0.125rem 0.75rem; align-items: baseline; padding: 0.5rem 0; border-bottom: 0.0625rem solid var(--rule); }
+.call-row .call-line { grid-column: 2 / -1; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+.call-rank { color: var(--muted); }
+.call-pick { justify-self: start; min-height: 2.25rem; padding: 0 0.875rem; background: var(--raised); border: 0.0625rem solid var(--rule); border-radius: 0.25rem; cursor: pointer; font-weight: 600; }
+.call-now { overflow-wrap: anywhere; }
+
 /* One stock */
 .stock { max-width: 56rem; }
 .stock-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }

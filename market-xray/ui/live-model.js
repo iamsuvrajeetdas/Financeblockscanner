@@ -2,12 +2,13 @@
 // live server sends (npm run live), rebuilds every record with its constructor, and
 // turns one stock into a deep-frozen object of display strings with the same section
 // builders as the slice 2 detail (./sections.js). Observed records only: no fixtures,
-// no setups, no ranking. No DOM and no clock: every time shown comes from the payload.
+// and no ranking of its own; the latest sealed calls come as plain JSON and are shown as
+// sealed. No DOM and no clock: every time shown comes from the payload.
 import {
   ContractError, reviveRecord, makeSourceRegistry, isKnownAsOf, parseInstant, parseDate, istDate, formatDate, formatTimeRelative,
-  unavailable, RECORD_FIELDS,
+  unavailable, RECORD_FIELDS, toPrice,
 } from '../src/index.js';
-import { SEP, STATUS, TEXT, MISSING_LABELS, formatCount } from '../src/text.js';
+import { SEP, STATUS, TEXT, MISSING_LABELS, LABELS, formatCount, formatRupees, asOfText } from '../src/text.js';
 import { isUnsafeChar } from '../src/errors.js';
 import { reviveComparisonResult } from '../src/comparison.js';
 import { comparisonView } from '../src/comparison-display.js';
@@ -26,7 +27,8 @@ export const MAX_SYMBOL_LENGTH = 40;
 /** Kite full mode reports five order-book levels a side; a deeper book is refused, never cut. */
 export const BOOK_LEVELS = 5;
 
-const PAYLOAD_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 'universe', 'stock']);
+const PAYLOAD_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 'universe', 'stock', 'calls']);
+const CALL_SIDES = Object.freeze(['buying', 'selling']);
 const REQUIRED_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 'universe']);
 /** The record kinds the live server sends for a stock, one slot each. */
 const LIVE_KINDS = Object.freeze(['Quote', 'LiquiditySnapshot', 'InstrumentContext']);
@@ -253,6 +255,55 @@ function readStock(where, value) {
  * @param {object | string} json the parsed payload (or its JSON text)
  * @returns {{ asOf: string, asOfMs: number, registry: object, policy: object, feed: object, universe: object, stock: object | null }}
  */
+/** The latest sealed calls the server sends (the `calls` key), or null when it sends none. */
+function readCalls(where, value) {
+  if (value === undefined) return null;
+  objectAt(where, 'calls', value);
+  const priceAt = (field, text) => toPrice(textAt(where, field, text), { kind: where, field });
+  const rows = listAt(where, 'calls.rows', value.rows).map((row, i) => {
+    const f = `calls.rows[${i}]`;
+    objectAt(where, f, row);
+    const now = row.now === null ? null : objectAt(where, `${f}.now`, row.now);
+    return {
+      side: oneOfAt(where, `${f}.side`, row.side, CALL_SIDES), rank: countAt(where, `${f}.rank`, row.rank), symbol: textAt(where, `${f}.symbol`, row.symbol),
+      zoneLow: priceAt(`${f}.zoneLow`, row.zoneLow), zoneHigh: priceAt(`${f}.zoneHigh`, row.zoneHigh), baseDate: parseDate(row.baseDate, { kind: where, field: `${f}.baseDate` }),
+      zoneDay: countAt(where, `${f}.zoneDay`, row.zoneDay), close: priceAt(`${f}.close`, row.close),
+      volumeRatioHundredths: countAt(where, `${f}.volumeRatioHundredths`, row.volumeRatioHundredths),
+      now: now === null ? null : { price: priceAt(`${f}.now.price`, now.price), atMs: parseInstant(now.at, { kind: where, field: `${f}.now.at` }) },
+    };
+  });
+  return {
+    dataDate: parseDate(value.dataDate, { kind: where, field: 'calls.dataDate' }), sealedAtMs: parseInstant(value.sealedAt, { kind: where, field: 'calls.sealedAt' }),
+    ruleSetId: textAt(where, 'calls.ruleSetId', value.ruleSetId), rows,
+  };
+}
+
+const rupees = (price) => formatRupees(price, 2);
+const ratioText = (hundredths) => `${Math.floor(hundredths / 100)}.${String(hundredths % 100).padStart(2, '0')}×`;
+
+/** The sealed-calls panel as display strings, one group per side in rank order, or null without calls. */
+function callsViewOf(calls, asOfMs) {
+  if (calls === null) return null;
+  const C = LIVE_COPY.calls;
+  return {
+    title: C.title,
+    meta: C.meta(formatDate(calls.dataDate), formatTimeRelative(calls.sealedAtMs, asOfMs), calls.ruleSetId),
+    note: C.note,
+    groups: CALL_SIDES.map((side) => {
+      const rows = calls.rows.filter((r) => r.side === side).sort((a, b) => a.rank - b.rank);
+      return {
+        title: C.side[side](rows.length),
+        rows: rows.map((r) => ({
+          rank: String(r.rank), symbol: r.symbol,
+          now: r.now === null ? `${LABELS.now}${SEP}${C.noPrice}` : `${LABELS.now} ${rupees(r.now.price)}${SEP}${asOfText(formatTimeRelative(r.now.atMs, asOfMs))}`,
+          zone: C.zone(rupees(r.zoneLow), rupees(r.zoneHigh), formatDate(r.baseDate), r.zoneDay),
+          close: C.close(formatDate(calls.dataDate), rupees(r.close), ratioText(r.volumeRatioHundredths)),
+        })),
+      };
+    }),
+  };
+}
+
 export function readLivePayload(json) {
   const where = 'readLivePayload';
   let data = json;
@@ -280,6 +331,7 @@ export function readLivePayload(json) {
     feed: readFeed(where, data.feed),
     universe: readUniverse(where, data.universe),
     stock: readStock(where, data.stock),
+    calls: readCalls(where, data.calls),
   });
   readPayloads.add(payload);
   return payload;
@@ -421,6 +473,7 @@ export function buildLiveView(payload) {
     coverage: coverageOf(payload.universe),
     message: payload.stock === null ? LIVE_COPY.pick : null,
     stock: payload.stock === null ? null : stockView(payload.stock, env),
+    calls: callsViewOf(payload.calls, payload.asOfMs),
   };
   pairStaleHints(view, LIVE_COPY.staleHint(formatTimeRelative(payload.asOfMs, payload.asOfMs)));
   return deepFreeze(view);
@@ -454,5 +507,6 @@ export function buildUniverseView(json) {
     symbols: [...new Set(symbols)].sort(),
     header: headerOf(readFeed(where, data.feed), date, asOfMs),
     notice: LIVE_COPY.notice,
+    calls: callsViewOf(readCalls(where, data.calls), asOfMs),
   });
 }

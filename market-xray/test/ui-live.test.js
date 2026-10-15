@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import {
   readLivePayload, buildLiveView, buildUniverseView, normalizeSymbol, LIVE_PAYLOAD_VERSION, COVERAGE_LINE_CAP, CLOCK_SKEW_LIMIT_MS, BOOK_LEVELS,
 } from '../ui/live-model.js';
-import { renderLive, renderUniverse, renderMessage, renderServerLost, renderServerRetrying } from '../ui/live-render.js';
+import { renderLive, renderUniverse, renderMessage, renderServerLost, renderServerRetrying, renderCalls } from '../ui/live-render.js';
 import { LIVE_COPY } from '../ui/live-copy.js';
 import { historyBody } from '../ui/history-render.js';
 import { makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeChartZone, unavailable, PROPOSED_POLICY } from '../src/evidence.js';
@@ -856,7 +856,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
     } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(LIVE_COPY);
-  assert.equal(out.length, 37, 'every string and both samples of every function');
+  assert.equal(out.length, 50, 'every string and both samples of every function');
   for (const s of out) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `live-copy.js "${s}" contains evidence wording "${word}"`);
     assert.doesNotMatch(s, /institutional/i, `live-copy.js "${s}"`);
@@ -869,3 +869,35 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
   assert.ok(bootStrings.some((s) => s.startsWith('The lookup could not load.')));
   for (const s of bootStrings) for (const word of evidenceWords) assert.ok(!s.includes(word), `live-boot.js "${s}" contains "${word}"`);
 });
+
+test('UI-57 the sealed calls: both sides in rank order with Now from the payload, each stock a button naming it; hidden without calls', () => {
+  const calls = {
+    dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', ruleSetId: 'rs-720102371efd',
+    rows: [
+      { side: 'selling', rank: 1, symbol: 'M&M', zoneLow: '2214.0', zoneHigh: '2307.9', baseDate: '2026-10-09', zoneDay: 1, close: '2194.9', volumeRatioHundredths: 468, now: null },
+      { side: 'buying', rank: 2, symbol: 'SYNB', zoneLow: '130.26', zoneHigh: '133.55', baseDate: '2026-10-07', zoneDay: 4, close: '134.34', volumeRatioHundredths: 158, now: { price: '135.1', at: T('11:02:01') } },
+      { side: 'buying', rank: 1, symbol: 'HINDALCO', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886', volumeRatioHundredths: 320, now: { price: '886.5', at: T('11:02:04') } },
+    ],
+  };
+  const view = viewOf(payload({ calls }));
+  assert.equal(view.calls.meta, 'From 12 Oct 2026 bars · sealed 08:48:33 · rule set rs-720102371efd');
+  assert.deepEqual(view.calls.groups.map((g) => [g.title, g.rows.map((r) => r.symbol)]), [['Buying · 2', ['HINDALCO', 'SYNB']], ['Selling · 1', ['M&M']]]);
+  assert.deepEqual(view.calls.groups[0].rows[0], {
+    rank: '1', symbol: 'HINDALCO', now: 'Now ₹886.50 · as of 11:02:04', zone: 'Zone ₹880.00–₹889.00 · base 07 Oct 2026, zone day 3',
+    close: 'Close 12 Oct 2026 ₹886.00 · volume 3.20× the 20-session median',
+  });
+  assert.equal(view.calls.groups[1].rows[0].now, 'Now · no price yet');
+  assert.deepEqual(buildUniverseView({ v: 1, asOf: AS_OF, date: DAY, symbols: ['HINDALCO'], feed: FEED, calls }).calls, view.calls, 'the same panel before a stock is picked');
+  assert.equal(viewOf(payload()).calls, null);
+  expectCode(assert, () => viewOf(payload({ calls: { ...calls, rows: [{ ...calls.rows[0], side: 'hold' }] } })), 'bad_enum');
+
+  const doc = new FakeLiveDocument();
+  renderCalls(doc, view.calls);
+  const box = doc.getElementById('calls');
+  assert.equal(box.hidden, false);
+  assert.deepEqual(box.querySelectorAll('.call-pick').map((b) => [b.textContent, b.dataset.symbol, b.type]), [['HINDALCO', 'HINDALCO', 'button'], ['SYNB', 'SYNB', 'button'], ['M&M', 'M&M', 'button']]);
+  assert.equal(box.querySelector('.calls-title').textContent, 'Sealed calls');
+  renderCalls(doc, null);
+  assert.deepEqual([box.hidden, box.children.length], [true, 0]);
+});
+

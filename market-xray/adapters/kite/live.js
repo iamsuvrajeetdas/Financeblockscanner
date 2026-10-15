@@ -17,6 +17,7 @@ import {
 import { formatIstInstant } from '../../src/time.js';
 import { formatCount, formatRupees, MISSING_LABELS, SEP } from '../../src/text.js';
 import { HISTORY_RULE_VERSION } from '../../src/comparison-definition.js';
+import { RULE_SET } from '../../src/rule-sets.js';
 import { openHistoryStore, STORE_KINDS } from '../storage/store.js';
 import { loadConfig, sessionFile } from './config.js';
 import { loadSession, kiteGet } from './session.js';
@@ -98,6 +99,24 @@ export function historyProviderFor(store, equities) {
       return cached === null ? null : cached.result;
     },
     latestFinalBarDate: () => store.latestBarSession(),
+  };
+}
+
+/**
+ * The latest seal of the frozen rule set, parsed, read from the store at most once per ttlMs
+ * (a seal is written once a day). Null without a store or before the freeze.
+ */
+export function callsProviderFor(store, { ruleSet = RULE_SET, ttlMs = 60000, now = () => Date.now() } = {}) {
+  if (store === null || ruleSet.constantsHash === null) return null;
+  const ruleSetId = `rs-${ruleSet.constantsHash.slice(0, 12)}`;
+  let cached = { at: -Infinity, seal: null };
+  return {
+    async latest() {
+      if (now() - cached.at < ttlMs) return cached.seal;
+      const seals = await store.getSeals({ ruleSetId });
+      cached = { at: now(), seal: seals.length === 0 ? null : JSON.parse(seals[seals.length - 1].sealJson) };
+      return cached.seal;
+    },
   };
 }
 
@@ -287,7 +306,8 @@ export async function main({
     }),
   };
   const server = createLiveServer({
-    root, store: live, feed, clock, registry, policyFor: () => ({ ...PROPOSED_POLICY }), historyProvider, port: listenPort ?? args.port,
+    root, store: live, feed, clock, registry, policyFor: () => ({ ...PROPOSED_POLICY }), historyProvider, callsProvider: callsProviderFor(historyStore),
+    port: listenPort ?? args.port,
     tailnetHost: args.tailnetHost, secrets: [config.apiKey, accessToken], log: print,
   });
   if (!listen) return { ok: true, port: null, stop: async () => {} };

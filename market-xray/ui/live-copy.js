@@ -3,8 +3,8 @@
 // evidence lines, statuses, availability) never lives here; it comes from
 // src/display.js and src/text.js through the shared section builders. Plain text only.
 export const LIVE_COPY = Object.freeze({
-  // No gates, ranking or scan exist; this line is always visible.
-  notice: 'Stock lookup only · no setups: qualification rules and the scan are not built · nothing is ranked',
+  // The scan's calls are sealed once a day elsewhere (npm run scan); this page only shows the latest seal.
+  notice: 'Stock lookup · the latest sealed calls are listed below · paper calls from daily bars, not advice',
   searchLabel: 'Look up a stock',
   searchPlaceholder: 'Ticker',
   show: 'Show',
@@ -40,5 +40,16 @@ export const LIVE_COPY = Object.freeze({
   futuresUnitsNote: 'Futures quantities are in underlying shares, as Kite reports them (inferred from lot multiples).',
   staleHint: (time) => `Not updated since ${time}`,
   demoLink: 'Open the demo screen',
+
+  // The latest seal of the frozen rule set, as the local server reads it from the store.
+  calls: Object.freeze({
+    title: 'Sealed calls',
+    meta: (dataDate, sealed, ruleSetId) => `From ${dataDate} bars · sealed ${sealed} · rule set ${ruleSetId}`,
+    side: Object.freeze({ buying: (n) => `Buying · ${n}`, selling: (n) => `Selling · ${n}` }),
+    zone: (low, high, base, day) => `Zone ${low}–${high} · base ${base}, zone day ${day}`,
+    close: (date, close, ratio) => `Close ${date} ${close} · volume ${ratio} the 20-session median`,
+    noPrice: 'no price yet',
+    note: 'Paper calls: sealed once a day from final daily bars, before their results are known, and never changed. Not advice. Pick one to see its live price and order book; the prices here refresh while a stock is shown.',
+  }),
   buildError: (code) => `The lookup could not be built from the local server's data (${code}). Run npm test and check the npm run live terminal.`,
 });
