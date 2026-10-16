@@ -58,7 +58,21 @@ test('LIVE-1 a full packet maps to a Quote input that reads Now, as of the last 
   assert.equal(mapped.ok, true);
   const input = mapped.input;
   assert.deepEqual(input.lastPrice, { minor: 68980, scale: 2 });
-  assert.deepEqual(Object.keys(input).sort(), ['availableAt', 'exchangeTime', 'id', 'instrument', 'lastPrice', 'provenance', 'sourceId'].sort(), 'averagePrice is never mapped');
+  assert.deepEqual(Object.keys(input).sort(), ['availableAt', 'dayHigh', 'dayLow', 'dayOpen', 'dayVolume', 'exchangeTime', 'id', 'instrument', 'lastPrice', 'previousClose', 'provenance', 'sourceId'].sort(),
+    'averagePrice is never mapped');
+  assert.deepEqual([input.dayOpen, input.dayHigh, input.dayLow, input.previousClose, input.dayVolume], [
+    { minor: 68500, scale: 2 }, { minor: 69240, scale: 2 }, { minor: 68420, scale: 2 }, { minor: 68715, scale: 2 }, { value: 1234567, unit: 'shares', segment: 'EQ' },
+  ], 'the session\'s open, high and low, the previous close and the day\'s volume');
+  // Before the first trade Kite sends 0; a value off the tick is refused. Each drops only its own field, never the quote.
+  const early = quoteInputFromPacket(packet({ open: 0, high: 69243, low: 0 }), quoteOpts({ receiveMs }));
+  assert.equal(early.ok, true);
+  assert.deepEqual([early.input.lastPrice, early.input.dayOpen, early.input.dayHigh, early.input.dayLow, early.input.previousClose.minor], [{ minor: 68980, scale: 2 }, undefined, undefined, undefined, 68715]);
+  const restDay = quoteInputFromRest(restEntry(), quoteOpts()).input;
+  assert.deepEqual([restDay.dayOpen, restDay.dayHigh, restDay.dayLow, restDay.previousClose, restDay.dayVolume.value], [{ minor: 68500, scale: 2 }, { minor: 69240, scale: 2 }, { minor: 68420, scale: 2 }, { minor: 68715, scale: 2 }, 1234567]);
+  const bare = quoteInputFromRest(restEntry({ ohlc: undefined, volume: -1 }), quoteOpts());
+  assert.deepEqual([bare.ok, bare.input.dayOpen, bare.input.previousClose, bare.input.dayVolume], [true, undefined, undefined, undefined], 'no ohlc, no day prices; a bad volume is left out');
+  const day = buildLiveRecord('Quote', input).record;
+  assert.deepEqual([day.dayHigh, day.previousClose, day.dayVolume], [{ minor: 69240, scale: 2 }, { minor: 68715, scale: 2 }, { value: 1234567, unit: 'shares', segment: 'EQ' }]);
   assert.equal(input.id, `kite:quote:HINDALCO:${receiveMs}`);
   assert.equal(input.exchangeTime, '2026-10-13T10:44:58+05:30');
   assert.equal(input.availableAt, '2026-10-13T10:44:58.350+05:30');

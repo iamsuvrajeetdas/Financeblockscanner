@@ -7,7 +7,7 @@
 // declared in underlying shares and must be whole lots. Every refusal is a value
 // { ok: false, kind, code, field, message }, never a throw; a throw means a caller bug.
 import {
-  ContractError, PriceFormatError, ERROR_CODES, isRegistered, toPrice, parseInstant, istDate, tickSizeOn,
+  ContractError, PriceFormatError, ERROR_CODES, isRegistered, toPrice, isMultipleOf, parseInstant, istDate, tickSizeOn,
   makeQuote, makeLiquiditySnapshot, makeInstrumentContext, unavailable,
 } from '../../src/index.js';
 import { sessionPhaseAt, DAY_STATUSES } from '../../src/session.js';
@@ -276,8 +276,31 @@ export function snapshotInputFromRest(entry, options) {
 
 // ---------------------------------------------------------------- quotes
 
-function quoteInput({ kind, stock, receiveMs, tradeMs, sourceId, priceAt }) {
-  const lastPrice = priceAt(tickSizeOn(stock, istDate(tradeMs)));
+/** Kite's names for the quote's day fields: the session's open, high and low, and the previous session's close. */
+const DAY_PRICES = Object.freeze({ dayOpen: 'open', dayHigh: 'high', dayLow: 'low', previousClose: 'close' });
+
+/**
+ * The quote's day fields, each kept only when valid: a price that is 0 (Kite's value before the first trade),
+ * inexact or off the tick, or a volume that is not a count, is left out, so a bad value drops only its own
+ * field and never the quote and its last price.
+ */
+function dayFields(tick, dayPriceAt, volume) {
+  const out = {};
+  for (const [field, name] of Object.entries(DAY_PRICES)) {
+    try {
+      const price = dayPriceAt(name, tick, { kind: 'Quote', field });
+      if (isMultipleOf(price, toPrice(tick))) out[field] = price;
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+    }
+  }
+  if (Number.isSafeInteger(volume) && volume >= 0) out.dayVolume = { value: volume, unit: 'shares', segment: 'EQ' };
+  return out;
+}
+
+function quoteInput({ kind, stock, receiveMs, tradeMs, sourceId, priceAt, dayPriceAt, volume }) {
+  const tick = tickSizeOn(stock, istDate(tradeMs));
+  const lastPrice = priceAt(tick);
   if (tradeMs > receiveMs) {
     return refuse({ kind, code: 'exchange_after_receive', field: 'exchangeTime',
       problem: `last-trade time ${formatIstInstant(tradeMs)} is after receive time ${formatIstInstant(receiveMs)}` });
@@ -285,14 +308,15 @@ function quoteInput({ kind, stock, receiveMs, tradeMs, sourceId, priceAt }) {
   return {
     ok: true,
     input: {
-      id: `kite:quote:${stock.symbol}:${receiveMs}`, instrument: stock, lastPrice,
+      id: `kite:quote:${stock.symbol}:${receiveMs}`, instrument: stock, lastPrice, ...dayFields(tick, dayPriceAt, volume),
       exchangeTime: formatIstInstant(tradeMs), availableAt: formatIstInstant(receiveMs), sourceId, provenance: 'observed',
     },
   };
 }
 
 /**
- * Quote input from a full-mode NSE cash packet: last price at its last-trade time.
+ * Quote input from a full-mode NSE cash packet: last price at its last-trade time, with the
+ * session's open, high and low, the previous close and the day's volume where valid.
  * averagePrice is never mapped.
  * @param {object} packet from parsePacket()
  * @param {{ stock: object, receiveMs: number }} options
@@ -307,11 +331,13 @@ export function quoteInputFromPacket(packet, options) {
   }
   if (!packet.lastTradeTime) return refuse({ kind, code: 'no_trade_time', field: 'exchangeTime', problem: 'the packet last-trade time is 0' });
   const priceAt = () => paiseAt(packet.lastPrice, { kind, field: 'lastPrice' });
-  return guarded(kind, () => quoteInput({ kind, stock, receiveMs, tradeMs: packet.lastTradeTime * 1000, sourceId: KITE_SOURCE_IDS.ws, priceAt }));
+  const dayPriceAt = (name, _tick, where) => paiseAt(packet[name], where);
+  return guarded(kind, () => quoteInput({ kind, stock, receiveMs, tradeMs: packet.lastTradeTime * 1000, sourceId: KITE_SOURCE_IDS.ws, priceAt, dayPriceAt, volume: packet.volume }));
 }
 
 /**
- * Quote input from a REST /quote entry: last_price at last_trade_time. average_price,
+ * Quote input from a REST /quote entry: last_price at last_trade_time, with ohlc (open, high
+ * and low of the session, close of the previous one) and volume where valid. average_price,
  * indicative_close_price and total_imbalance_qty are never mapped.
  * @param {object} entry
  * @param {{ stock: object, receiveMs: number }} options
@@ -328,7 +354,8 @@ export function quoteInputFromRest(entry, options) {
       const where = { kind, field: 'lastPrice' };
       return paiseAt(floatToPaise(entry.last_price, tick, where), where);
     };
-    return quoteInput({ kind, stock, receiveMs, tradeMs, sourceId: KITE_SOURCE_IDS.rest, priceAt });
+    const dayPriceAt = (name, tick, where) => paiseAt(floatToPaise(isEntry(entry.ohlc) ? entry.ohlc[name] : undefined, tick, where), where);
+    return quoteInput({ kind, stock, receiveMs, tradeMs, sourceId: KITE_SOURCE_IDS.rest, priceAt, dayPriceAt, volume: entry.volume });
   });
 }
 

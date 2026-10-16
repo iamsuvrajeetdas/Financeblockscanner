@@ -432,6 +432,8 @@ function callsViewOf(calls, asOfMs) {
     title: C.title,
     meta: C.meta(formatDate(calls.dataDate), formatTimeRelative(calls.sealedAtMs, asOfMs), calls.ruleSetId),
     note: C.note,
+    // A seal with no calls: the watchlist says so in one line.
+    empty: calls.rows.length === 0 ? LIVE_COPY.watchlist.none(formatDate(calls.dataDate)) : null,
     groups: CALL_SIDES.map((side) => {
       const rows = calls.rows.filter((r) => r.side === side).sort((a, b) => a.rank - b.rank);
       return {
@@ -619,6 +621,24 @@ function chartOfStock(stock, calls, call) {
   };
 }
 
+/**
+ * Key info: the session's open, high and low, the previous close and the day's volume as the quote carries them,
+ * under the quote's own status; the quote's reason when it has none, and no content before it is available.
+ */
+function keyInfoOf(ctx, env, now) {
+  const K = LIVE_COPY.keyInfo;
+  const section = { key: 'keyinfo', title: K.title };
+  const quote = pick(ctx, 'Quote');
+  if (quote === undefined || quote.kind !== 'Quote') return { ...section, missing: now.state, status: null };
+  const status = statusFor(env, ctx, quote);
+  if (!isKnownAsOf(quote, env.asOf)) return { ...section, missing: status, status: null };
+  const prices = [['dayOpen', K.open], ['dayHigh', K.high], ['dayLow', K.low], ['previousClose', K.previousClose]]
+    .filter(([field]) => quote[field] !== undefined).map(([field, words]) => words(rupees(quote[field])));
+  const volume = quote.dayVolume === undefined ? null : K.volume(formatCount(quote.dayVolume.value));
+  if (prices.length === 0 && volume === null) return { ...section, missing: `${TEXT.unavailable}${SEP}${K.none}`, status: null };
+  return { ...section, items: [{ label: K.session(formatDate(istDate(parseInstant(quote.exchangeTime)))), price: prices.length === 0 ? null : prices.join(SEP), line: volume, status }] };
+}
+
 function stockView(stock, env, calls) {
   const ctx = { evidence: stock.records, related: [], provenance: 'observed', primary: null };
   const checks = stock.checks.map((c) => ({ kind: c.kind, line: checkLine(c, MISSING_LABELS[c.kind]) }));
@@ -631,6 +651,7 @@ function stockView(stock, env, calls) {
   return {
     symbol: stock.symbol,
     now: withChecks({ ...now, status: quote !== undefined && quote.kind === 'Quote' ? statusFor(env, ctx, quote) : now.state }, 'Quote'),
+    keyInfo: keyInfoOf(ctx, env, now),
     // A failed record's check line sits under its section's "failed the record check".
     sections: buildEvidenceSections(ctx, env).map((section) => {
       const shown = withChecks(withoutUnknownBook(section, ctx, env), kindForSection[section.key]);

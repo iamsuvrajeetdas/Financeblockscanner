@@ -130,7 +130,8 @@ function sparkNode(doc, spark) {
 /**
  * The watchlist beside the chart: each sealed call's stock, a group per side in rank order, as a button (its
  * data-symbol is what ui/live-main.js follows) with its last close and a sparkline of its last 20 closes. Closes
- * change once a day, so the same seal's list stays in place and keeps focus. Hidden without calls.
+ * change once a day, so the same seal's list stays in place and keeps focus. A seal with no calls reads one line;
+ * hidden without a seal.
  * @param {Document} doc
  * @param {object | null} calls the view's calls
  */
@@ -144,6 +145,12 @@ export function renderWatchlist(doc, calls) {
   }
   const key = [calls.meta, ...calls.groups.flatMap((g) => g.rows.map((r) => r.symbol))].join(',');
   if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.hidden = false;
+  if (calls.empty !== null) {
+    box.replaceChildren(el(doc, 'p', 'watch-none', calls.empty));
+    return;
+  }
   const groups = calls.groups.map((group) => {
     const list = el(doc, 'ol', 'watch-list');
     list.append(...group.rows.map((row) => {
@@ -159,8 +166,6 @@ export function renderWatchlist(doc, calls) {
     return node;
   });
   box.replaceChildren(el(doc, 'h2', 'watch-title', LIVE_COPY.watchlist.title), el(doc, 'p', 'item-note', LIVE_COPY.watchlist.note), ...groups);
-  box.dataset.key = key;
-  box.hidden = false;
 }
 
 /** Calls whose cards can be updated in place: the same stocks, seal and chart scales, and the same rows with a price dot. */
@@ -350,6 +355,7 @@ function stockNodes(doc, stock, historyNode) {
   return [
     head,
     nowNode(doc, stock.now),
+    sectionNode(doc, stock.keyInfo),
     ...stock.sections.map((section) => sectionNode(doc, section)),
     historyNode,
     sectionNode(doc, stock.chart),

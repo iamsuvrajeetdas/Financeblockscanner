@@ -528,7 +528,7 @@ test('UI-49 renderLive builds the page with textContent only: sell rows high to 
   const asOfChip = box.querySelectorAll('.status').find((chip) => chip.textContent === 'As of 11:01:30');
   assert.ok(asOfChip, 'the futures status');
   assert.notEqual(nextSibling(asOfChip)?.className, 'stale-hint');
-  assert.deepEqual(box.querySelectorAll('section').map((s) => s.dataset.section), ['orders', 'zones', 'reported', 'traded', 'volume', 'futures', 'history', 'chart', 'qualification']);
+  assert.deepEqual(box.querySelectorAll('section').map((s) => s.dataset.section), ['keyinfo', 'orders', 'zones', 'reported', 'traded', 'volume', 'futures', 'history', 'chart', 'qualification']);
   assert.ok(!box.textContent.includes(STATUS.demo));
   assert.throws(() => { box.innerHTML = '<b>x</b>'; }, /parses HTML/, 'the fake document refuses markup');
 
@@ -864,7 +864,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
     } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(LIVE_COPY);
-  assert.equal(out.length, 123, 'every string and both samples of every function');
+  assert.equal(out.length, 139, 'every string and both samples of every function');
   for (const s of out) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `live-copy.js "${s}" contains evidence wording "${word}"`);
     assert.doesNotMatch(s, /institutional/i, `live-copy.js "${s}"`);
@@ -1133,4 +1133,33 @@ test('UI-61 the watchlist lists the latest seal\'s calls, each a button with its
   } finally {
     page.restore();
   }
+});
+
+test('UI-62 Key info shows the session\'s open, high and low, the previous close and the day\'s volume from the quote, under its status; a seal without calls is one watchlist line', () => {
+  const day = { dayOpen: '885.00', dayHigh: '892.40', dayLow: '884.20', previousClose: '887.15', dayVolume: { value: 3043856, unit: 'shares', segment: 'EQ' } };
+  const view = viewOf(payload({ records: [quoteRecord(day), bookRecord(), futuresRecord()] }));
+  assert.deepEqual(view.stock.keyInfo, { key: 'keyinfo', title: 'Key info', items: [{
+    label: 'Session of 13 Oct 2026', price: 'Open ₹885.00 · High ₹892.40 · Low ₹884.20 · Previous close ₹887.15', line: '30,43,856 shares traded', status: 'Live', staleHint: 'Not updated since 11:02:05',
+  }] });
+  assert.deepEqual(viewOf(payload({ records: [quoteRecord({ previousClose: '887.15' })] })).stock.keyInfo.items[0].price, 'Previous close ₹887.15', 'only the figures the quote carries');
+  assert.deepEqual(viewOf(payload()).stock.keyInfo, { key: 'keyinfo', title: 'Key info', missing: 'Unavailable · no day figures in this quote', status: null });
+  const absent = viewOf(payload({ records: [unavailable('Quote', 'no_data_for_instrument', { registry: REGISTRY })] }));
+  assert.equal(absent.stock.keyInfo.missing, absent.stock.now.status, 'without a quote, its reason');
+  const early = viewOf(payload({ records: [quoteRecord({ ...day, exchangeTime: T('11:02:06'), availableAt: T('11:02:06') })] }));
+  assert.deepEqual([early.stock.keyInfo.missing, early.stock.keyInfo.items], ['Unavailable · not yet available at this time', undefined], 'no content before the quote is available');
+  for (const words of Object.values(LIVE_COPY.keyInfo).filter((v) => typeof v === 'function')) assert.doesNotMatch(words('x'), /(^|[^s] )close/i, 'a previous close is never called a close');
+
+  const doc = new FakeLiveDocument();
+  renderLive(doc, view);
+  const section = doc.getElementById('stock').querySelectorAll('section')[0];
+  assert.equal(section.dataset.section, 'keyinfo');
+  assert.deepEqual([section.querySelector('.item-label').textContent, section.querySelector('.item-price').textContent, section.querySelector('.item-line').textContent, section.querySelector('.status').textContent],
+    ['Session of 13 Oct 2026', 'Open ₹885.00 · High ₹892.40 · Low ₹884.20 · Previous close ₹887.15', '30,43,856 shares traded', 'Live']);
+
+  const none = viewOf(payload({ calls: { ...SEAL_CALLS, rows: [], reasons: {} } })).calls;
+  assert.equal(none.empty, 'Watchlist: no calls were sealed from 12 Oct 2026 bars');
+  assert.equal(viewOf(payload({ calls: SEAL_CALLS })).calls.empty, null);
+  renderWatchlist(doc, none);
+  const box = doc.getElementById('watchlist');
+  assert.deepEqual([box.hidden, box.children.map((n) => [n.tagName, n.textContent])], [false, [['P', none.empty]]], 'one plain line, not an empty box');
 });

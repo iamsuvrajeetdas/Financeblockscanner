@@ -364,3 +364,16 @@ test('REC-31 LiquiditySnapshot takes an optional sessionPhase, which survives re
   expectCode(assert, () => makeLiquiditySnapshot(snapshotInput({ sessionPhase: 'lunch' })), 'bad_enum');
   expectCode(assert, () => makeLiquiditySnapshot(snapshotInput({ sessionPhase: null })), 'bad_enum');
 });
+
+test('REC-33 a quote\'s optional day fields are exact prices on its date\'s tick and a volume in its own segment; the constructor refuses a bad one', () => {
+  const q = makeQuote(quoteInput({ dayOpen: '685.00', dayHigh: '692.40', dayLow: '684.20', previousClose: '687.15', dayVolume: { value: 1234567, unit: 'shares', segment: 'EQ' } }));
+  assert.deepEqual([q.dayOpen, q.dayHigh, q.dayLow, q.previousClose, q.dayVolume], [
+    { minor: 68500, scale: 2 }, { minor: 69240, scale: 2 }, { minor: 68420, scale: 2 }, { minor: 68715, scale: 2 }, { value: 1234567, unit: 'shares', segment: 'EQ' },
+  ]);
+  assert.ok(Object.isFrozen(q.dayVolume));
+  assert.equal(makeQuote(quoteInput()).dayOpen, undefined, 'each is optional');
+  expectCode(assert, () => makeQuote(quoteInput({ dayHigh: '692.43' })), 'tick_misaligned');
+  expectCode(assert, () => makeQuote(quoteInput({ previousClose: '0' })), 'bad_price');
+  assert.throws(() => makeQuote(quoteInput({ dayVolume: { value: 10, unit: 'shares', segment: 'FUT' } })), UnitMismatch, 'cash volume on the stock only');
+  expectCode(assert, () => makeQuote(quoteInput({ dayVolume: { value: -1, unit: 'shares', segment: 'EQ' } })), 'bad_quantity');
+});

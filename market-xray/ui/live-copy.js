@@ -1,6 +1,6 @@
 // Interface words for the slice 4 stock lookup (ui/live.html): the notice, search,
-// feed and day lines, coverage, the record-check lines, the sealed calls and the stock's
-// own seal result, the candle chart, the nav and Strategies. Evidence wording (labels,
+// feed and day lines, coverage, the record-check lines, the sealed calls, Key info, the stock's
+// own seal result, the candle chart, the watchlist, the nav and Strategies. Evidence wording (labels,
 // evidence lines, statuses, availability) never lives here; it comes from
 // src/display.js and src/text.js through the shared section builders. Plain text only.
 export const LIVE_COPY = Object.freeze({
@@ -64,6 +64,18 @@ export const LIVE_COPY = Object.freeze({
     note: 'How to read: each chart shows daily closes up to the data day, the shaded zone (a recent day of at least twice the usual volume; for buying it closed near its high, for selling near its low), today\'s price as a dot, and the paper BUY and SELL points the rules set. These are paper calls, not advice. The same rules replayed over three years of past bars are on the Calls tab\'s Overall sheet (npm run calls, then npm run ui); that replay applies today\'s F&O list to past dates.',
   }),
 
+  // Key info: the day's figures the quote carries beside its last price; the previous close is never called a close.
+  keyInfo: Object.freeze({
+    title: 'Key info',
+    session: (date) => `Session of ${date}`,
+    open: (price) => `Open ${price}`,
+    high: (price) => `High ${price}`,
+    low: (price) => `Low ${price}`,
+    previousClose: (price) => `Previous close ${price}`,
+    volume: (shares) => `${shares} shares traded`,
+    none: 'no day figures in this quote',
+  }),
+
   // The stock's own result in the latest seal (seal.reasons[symbol]): the reason src/scan.js gives each side.
   reasons: Object.freeze({
     shortlisted: (rank) => `called, rank ${rank} on this side`,
@@ -106,6 +118,7 @@ export const LIVE_COPY = Object.freeze({
     note: 'The latest seal\'s calls, each with its last 20 daily closes',
     close: (price, date) => `${price} · ${date} close`,
     label: (symbol, n, low, high) => `${symbol}: its last ${n} daily closes, ranging ${low}–${high}`,
+    none: (dataDate) => `Watchlist: no calls were sealed from ${dataDate} bars`,
   }),
   // The frozen rule set's constants, read-only (src/rule-sets.js).
   strategies: Object.freeze({

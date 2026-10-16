@@ -225,6 +225,14 @@ export function makeQuote(rawInput) {
   out.exchangeTime = instant(kind, 'exchangeTime', input.exchangeTime, id);
   out.lastPrice = toPrice(input.lastPrice, { kind, field: 'lastPrice', id });
   assertTickAligned(out.instrument, out.lastPrice, istDate(parseInstant(out.exchangeTime)), { kind, field: 'lastPrice', id });
+  // The session's open, high and low and the previous close, as the source reports them beside the last price,
+  // are tick-checked on the same date; the day's volume is in the stock's own segment.
+  for (const field of ['dayOpen', 'dayHigh', 'dayLow', 'previousClose']) {
+    if (input[field] === undefined) continue;
+    out[field] = toPrice(input[field], { kind, field, id });
+    assertTickAligned(out.instrument, out[field], istDate(parseInstant(out.exchangeTime)), { kind, field, id });
+  }
+  if (input.dayVolume !== undefined) out.dayVolume = sameSegment(kind, 'dayVolume', quantityOf(kind, 'dayVolume', input.dayVolume, id), out.instrument, id);
   out.availableAt = instant(kind, 'availableAt', input.availableAt, id);
   availableAfter(kind, 'availableAt', out.exchangeTime, out.availableAt, id, 'the exchange time');
   return register(out);

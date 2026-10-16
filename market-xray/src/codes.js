@@ -96,7 +96,7 @@ export const RECORD_FIELDS = Object.freeze({
   Instrument: fields(
     ['id', 'exchange', 'segment', 'symbol', 'series', 'currency', 'tickSchedule', 'sourceId', 'provenance', 'availableAt'],
     ['isin', 'lotSize', 'underlying', 'expiry', 'rollConvention', 'sourceRef']),
-  Quote: fields(['id', 'instrument', 'lastPrice', 'exchangeTime', 'availableAt', 'sourceId', 'provenance'], ['sourceRef']),
+  Quote: fields(['id', 'instrument', 'lastPrice', 'exchangeTime', 'availableAt', 'sourceId', 'provenance'], ['sourceRef', 'dayOpen', 'dayHigh', 'dayLow', 'previousClose', 'dayVolume']),
   ChartZone: fields(
     ['id', 'instrument', 'direction', 'low', 'high', 'originTime', 'confirmedAt', 'ruleVersion', 'availableAt', 'sourceId', 'provenance'],
     ['invalidatedAt', 'expiresAt', 'sourceRef']),
