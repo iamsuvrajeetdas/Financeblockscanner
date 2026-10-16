@@ -197,8 +197,7 @@ test('UI-44 live.html has the strict CSP with same-origin connections, no inline
       continue;
     }
     assert.match(href, /^[a-z0-9-]+\.(svg|css|html)$/, `${href} is a relative local file`);
-    // board.html is the Calls tab of steps 8-11 (NEXT_SESSION.md); until they land, the one link allowed to wait for its file.
-    assert.ok(existsSync(new URL(href, UI)) || href === 'board.html', `${href} exists`);
+    assert.ok(existsSync(new URL(href, UI)), `${href} exists`);
   }
   const anchors = [...html.matchAll(/<a\b([^>]*)>([^<]*)<\/a>/g)].map((m) => [m[1].match(/\shref="([^"]+)"/)[1], m[2]]);
   assert.deepEqual(anchors, [['#markets', LIVE_COPY.nav.markets], ['#calls', LIVE_COPY.nav.screener], ['#strategies', LIVE_COPY.nav.strategies],

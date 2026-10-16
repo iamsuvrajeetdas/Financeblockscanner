@@ -844,3 +844,17 @@ test('SERVE-17 a stock payload carries its latest 250 daily bars, read once per 
   assert.deepEqual(queries, [{ instrumentKey: 'NSE:EQ:HINDALCO:EQ', from: '2025-09-08' }], 'usable bars of the watched stock only');
   assert.deepEqual(await historyProviderFor(null, new Map()).barsFor('HINDALCO', '2025-09-08'), []);
 });
+
+test('SERVE-18 data/board.json, which npm run calls writes, is served as JSON, so the nav opens the Calls tab from the live page; nothing else in data/ is', async () => {
+  const root = testTempDir('board-');
+  mkdirSync(join(root, 'data/kite'), { recursive: true });
+  for (const [path, text] of [['data/board.json', '{"v":1}'], ['data/other.json', '{}'], ['data/kite/x.csv', 'a,b\n']]) writeFileSync(join(root, path), text);
+  await withServer({ root }, async (port) => {
+    const board = await get(port, '/data/board.json');
+    assert.deepEqual([board.status, board.headers['content-type'], board.headers['x-content-type-options'], board.body], [200, 'application/json; charset=utf-8', 'nosniff', '{"v":1}']);
+    for (const path of ['/data/other.json', '/data/kite/x.csv', '/data/board.json/', '/data/Board.json', '/data/../data/board.json', '/ui/board.json']) {
+      assert.equal((await get(port, path)).status, 404, path);
+    }
+  });
+  await withServer({ root: testTempDir('no-board-') }, async (port) => assert.equal((await get(port, '/data/board.json')).status, 404, 'before npm run calls writes it'));
+});

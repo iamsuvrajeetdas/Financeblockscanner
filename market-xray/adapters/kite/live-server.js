@@ -42,10 +42,12 @@ const STATIC_ROUTES = Object.freeze([
   { pattern: new RegExp(`^/ui/(${NAME})[.](html|js|css|svg)$`), dir: 'ui' },
   { pattern: new RegExp(`^/ui/fonts/(${NAME})[.](ttf)$`), dir: join('ui', 'fonts') },
   { pattern: new RegExp(`^/ui/vendor/(${NAME})[.](js)$`), dir: join('ui', 'vendor') },
+  // The Calls tab's data (npm run calls writes it), so the lookup's nav opens ui/board.html from this server too.
+  { pattern: new RegExp('^/data/(board)[.](json)$'), dir: 'data' },
   { pattern: new RegExp(`^/src/(${NAME})[.](js)$`), dir: 'src' },
 ]);
 const CONTENT_TYPES = Object.freeze({
-  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', ttf: 'font/ttf',
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', ttf: 'font/ttf', json: 'application/json; charset=utf-8',
 });
 const JSON_TYPE = 'application/json; charset=utf-8';
 const BASE_HEADERS = Object.freeze({
