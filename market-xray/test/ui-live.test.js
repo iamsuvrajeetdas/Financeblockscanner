@@ -863,7 +863,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
     } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(LIVE_COPY);
-  assert.equal(out.length, 139, 'every string and both samples of every function');
+  assert.equal(out.length, 137, 'every string and both samples of every function');
   for (const s of out) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `live-copy.js "${s}" contains evidence wording "${word}"`);
     assert.doesNotMatch(s, /institutional/i, `live-copy.js "${s}"`);
@@ -877,7 +877,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
   for (const s of bootStrings) for (const word of evidenceWords) assert.ok(!s.includes(word), `live-boot.js "${s}" contains "${word}"`);
 });
 
-test('UI-57 the sealed calls: rank order, the paper entry and exit of call-swing-1, a chart per call; prices move in place, so focus survives', () => {
+test('UI-57 the sealed calls: rank order, the paper entry at 09:30 and the exit, a chart per call; prices move in place, so focus survives', () => {
   const bar = (date, close) => ({ date, high: close, low: close, close });
   const calls = {
     dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', insertedAt: '2026-10-13T03:31:00.000Z', ruleSetId: 'rs-720102371efd',
@@ -893,18 +893,18 @@ test('UI-57 the sealed calls: rank order, the paper entry and exit of call-swing
   assert.deepEqual(view.calls.groups.map((g) => [g.title, g.rows.map((r) => r.symbol)]), [['Buying · 2', ['HINDALCO', 'SYNB']], ['Selling · 1', ['M&M']]]);
   const [hindalco] = view.calls.groups[0].rows;
   assert.equal(hindalco.now, 'Now ₹886.50 · as of 11:02:04');
-  assert.equal(hindalco.plan, 'Paper buy at the 13 Oct close · paper sell at the 19 Oct close, the 5th trading day after 12 Oct if no holiday falls between',
-    'inserted at 09:01, after the open auction: the close; the 5th weekday after Mon 12 Oct is Mon 19 Oct');
+  assert.equal(hindalco.plan, 'Paper buy at 09:30 on 13 Oct · paper sell at the 19 Oct close, the 5th trading day after 12 Oct if no holiday falls between',
+    'every call enters at 09:30 on the weekday after D, however late the seal; the 5th weekday after Mon 12 Oct is Mon 19 Oct');
   assert.equal(hindalco.why, 'Why: on 12 Oct it closed at ₹886.00 with 3.20× its usual volume (the median of the 20 sessions before), at or near the zone set on 07 Oct');
-  assert.deepEqual([hindalco.chart.entry.text, hindalco.chart.exit.text, hindalco.chart.zoneLow.text], ['BUY 13 Oct close', 'SELL 19 Oct close', '₹880.00']);
+  assert.deepEqual([hindalco.chart.entry.text, hindalco.chart.exit.text, hindalco.chart.zoneLow.text], ['BUY 13 Oct 09:30', 'SELL 19 Oct close', '₹880.00']);
   assert.ok(hindalco.chart.entry.x < hindalco.chart.exit.x && hindalco.chart.last.x < hindalco.chart.entry.x, 'data day, then entry, then exit');
   assert.ok(hindalco.chart.now !== null && hindalco.chart.zone.height > 0 && hindalco.chart.closes.split(' ').length === 3);
   const mm = view.calls.groups[1].rows[0];
-  assert.deepEqual([mm.now, mm.chart.entry.text, mm.chart.exit.text, mm.chart.now], ['Now · no price yet', 'SHORT 13 Oct close', 'BUY BACK 19 Oct close', null]);
+  assert.deepEqual([mm.now, mm.chart.entry.text, mm.chart.exit.text, mm.chart.now], ['Now · no price yet', 'SHORT 13 Oct 09:30', 'BUY BACK 19 Oct close', null]);
   const early = viewOf(payload({ calls: { ...calls, insertedAt: '2026-10-13T03:20:00.000Z' } })).calls.groups[0].rows[0];
-  assert.match(early.plan, /^Paper buy at the 13 Oct open · /, 'sealed and inserted before 09:00: the open');
+  assert.equal(early.plan, hindalco.plan, 'sealed before 09:00: the same 09:30 entry');
   const late = viewOf(payload({ calls: { ...calls, insertedAt: '2026-10-13T10:00:00.000Z' } })).calls.groups[0].rows[0];
-  assert.deepEqual([late.plan, late.chart.entry], ['Not entered: sealed after the 13 Oct closing auction', null]);
+  assert.deepEqual([late.plan, late.chart.entry], [hindalco.plan, hindalco.chart.entry], 'sealed after the close: still the 09:30 entry, which the Calls tab labels');
   assert.deepEqual(buildUniverseView({ v: 1, asOf: AS_OF, date: DAY, symbols: ['HINDALCO'], feed: FEED, calls }).calls, view.calls, 'the same panel before a stock is picked');
   assert.equal(viewOf(payload()).calls, null);
   expectCode(assert, () => viewOf(payload({ calls: { ...calls, rows: [{ ...calls.rows[0], side: 'hold' }] } })), 'bad_enum');
@@ -916,8 +916,8 @@ test('UI-57 the sealed calls: rank order, the paper entry and exit of call-swing
   const buttons = box.querySelectorAll('.call-pick');
   assert.deepEqual(buttons.map((b) => [b.textContent, b.dataset.symbol, b.type]), [['HINDALCO', 'HINDALCO', 'button'], ['SYNB', 'SYNB', 'button'], ['M&M', 'M&M', 'button']]);
   assert.equal(box.querySelectorAll('.call-chart').length, 3);
-  assert.deepEqual(box.querySelectorAll('.chart-entry-label').map((t) => t.textContent), ['BUY 13 Oct close', 'BUY 13 Oct close', 'SHORT 13 Oct close']);
-  assert.match(box.querySelectorAll('.call-chart')[0].getAttribute('aria-label'), /^HINDALCO: daily closes, zone ₹880\.00–₹889\.00, paper buy 13 Oct close, paper sell 19 Oct close$/);
+  assert.deepEqual(box.querySelectorAll('.chart-entry-label').map((t) => t.textContent), ['BUY 13 Oct 09:30', 'BUY 13 Oct 09:30', 'SHORT 13 Oct 09:30']);
+  assert.match(box.querySelectorAll('.call-chart')[0].getAttribute('aria-label'), /^HINDALCO: daily closes, zone ₹880\.00–₹889\.00, paper buy 13 Oct 09:30, paper sell 19 Oct close$/);
   buttons[1].focus();
   const moved = viewOf(payload({ asOf: T('11:02:09'), calls: { ...calls, rows: calls.rows.map((r) => (r.now === null ? r : { ...r, now: { ...r.now, at: T('11:02:08') } })) } })).calls;
   renderCalls(doc, moved);
@@ -935,7 +935,7 @@ const WEEK = Object.freeze([
   dayBar('2026-10-05', '880', '890', '870', '885', 100), dayBar('2026-10-06', '885', '895', '880', '890', 200), dayBar('2026-10-07', '890', '900.5', '885', '899', 300),
   dayBar('2026-10-08', '899', '905', '890', '901', 400), dayBar('2026-10-09', '901', '903', '871.05', '880', 500), dayBar('2026-10-12', '880', '889', '879', '886', 600),
 ]);
-/** The latest seal with HINDALCO a buying call, inserted after the open auction: entry at the 13 Oct close, exit at the 19 Oct close. */
+/** The latest seal with HINDALCO a buying call: entry at 09:30 on 13 Oct, exit at the 19 Oct close. */
 const SEAL_CALLS = Object.freeze({
   dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', insertedAt: '2026-10-13T03:31:00.000Z', ruleSetId: 'rs-720102371efd',
   rows: [{ side: 'buying', rank: 1, symbol: 'HINDALCO', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886', volumeRatioHundredths: 320, now: null, bars: [] }],
@@ -983,10 +983,10 @@ test('UI-58 daily bars are read as exact prices in date order; the chart gets nu
   assert.deepEqual(called.zone, { side: 'buying', low: { minor: 88000, scale: 2 }, high: { minor: 88900, scale: 2 }, from: '2026-10-07', to: '2026-10-19' });
   assert.deepEqual(sealOverlays(called, data, 'day'), [
     { name: 'mxZone', extendData: 'buying', points: [{ dataIndex: 2, value: 889 }, { dataIndex: 10, value: 880 }] },
-    { name: 'mxMark', extendData: { kind: 'entry', text: 'BUY 13 Oct close' }, points: [{ dataIndex: 6, value: 886 }] },
+    { name: 'mxMark', extendData: { kind: 'entry', text: 'BUY 13 Oct 09:30' }, points: [{ dataIndex: 6, value: 886 }] },
     { name: 'mxMark', extendData: { kind: 'exit', text: 'SELL 19 Oct close' }, points: [{ dataIndex: 10, value: 886 }] },
   ], 'the zone from its base session to the exit; entry and exit on their weekdays past the data day');
-  assert.deepEqual(sealOverlays(called, aggregate(data, 'month'), 'month').slice(1), [{ name: 'mxMark', extendData: { kind: 'both', text: 'BUY 13 Oct close · SELL 19 Oct close' }, points: [{ dataIndex: 0, value: 886 }] }],
+  assert.deepEqual(sealOverlays(called, aggregate(data, 'month'), 'month').slice(1), [{ name: 'mxMark', extendData: { kind: 'both', text: 'BUY 13 Oct 09:30 · SELL 19 Oct close' }, points: [{ dataIndex: 0, value: 886 }] }],
     'two marks on one candle share one marker');
   assert.deepEqual(sealOverlays(called, [], 'day'), []);
   assert.deepEqual(Object.keys(PERIODS), ['day', 'week', 'month']);

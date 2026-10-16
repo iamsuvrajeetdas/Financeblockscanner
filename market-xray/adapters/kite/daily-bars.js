@@ -224,7 +224,8 @@ function knownCode(error) {
   return pending ? pending[1] : null;
 }
 
-function kiteAuth(env, nowMs) {
+/** The Kite key and today's session from the private settings, or kite_session when there is none. */
+export function kiteAuth(env, nowMs) {
   let config;
   try {
     config = loadConfig(env);

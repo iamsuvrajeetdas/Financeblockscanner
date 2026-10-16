@@ -96,10 +96,11 @@ const kiteError = (status, errorType, message) => json(status, { status: 'error'
 
 /**
  * A fake fetch for the Kite API.
- * @param {{ candles?: Record<string, any[][]>, ohlc?: Record<string, number | null>, through?: string | null, now?: () => number }} [options]
- *   candles by token; ohlc closes by 'NSE:<symbol>'; through: the last candle date Kite has (later ones are not returned)
+ * @param {{ candles?: Record<string, any[][]>, minutes?: Record<string, any[][]>, ohlc?: Record<string, number | null>, through?: string | null,
+ *   now?: () => number }} [options]
+ *   candles (day) and minutes (one-minute) by token; ohlc closes by 'NSE:<symbol>'; through: the last day-candle date Kite has
  */
-export function makeFakeKite({ candles = {}, ohlc = {}, through = null, now = () => 0 } = {}) {
+export function makeFakeKite({ candles = {}, minutes = {}, ohlc = {}, through = null, now = () => 0 } = {}) {
   const series = new Map(Object.entries(candles).map(([token, list]) => [String(token), list.map((c) => [...c])]));
   const closes = new Map(Object.entries(ohlc));
   const faults = [];
@@ -140,6 +141,15 @@ export function makeFakeKite({ candles = {}, ohlc = {}, through = null, now = ()
         const day = String(c[0]).slice(0, 10);
         return day >= from && (day <= to || state.overreach) && (state.through === null || day <= state.through);
       });
+      return json(200, { status: 'success', data: { candles: list } });
+    }
+    const minute = /^\/instruments\/historical\/([0-9]+)\/minute$/.exec(u.pathname);
+    if (minute) {
+      const fault = takeFault('historical', minute[1]);
+      if (fault) return answer(fault);
+      // Query times read 'YYYY-MM-DD HH:MM:SS'; candle times 'YYYY-MM-DDTHH:MM:SS+0530'.
+      const at = (text) => String(text ?? '').replace(' ', 'T').slice(0, 16);
+      const list = (minutes[minute[1]] ?? []).filter((c) => at(c[0]) >= at(u.searchParams.get('from')) && at(c[0]) <= at(u.searchParams.get('to')));
       return json(200, { status: 'success', data: { candles: list } });
     }
     if (u.pathname === '/quote/ohlc') {

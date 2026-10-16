@@ -149,6 +149,33 @@ export async function fetchDayCandles({ token, from, to, auth, fetchImpl = globa
   return { candles, requests, retrievedAtMs: now() };
 }
 
+/** The path of one instrument's one-minute candles from 09:30 to 09:35 IST on a date. */
+export function historicalEntryPath(token, date) {
+  if (!Number.isSafeInteger(token) || token < 1) throw new TypeError('the instrument token must be a positive whole number');
+  parseDate(date, { kind: 'historicalEntryPath', field: 'date' });
+  return `/instruments/historical/${token}/minute?from=${date}+09:30:00&to=${date}+09:35:00`;
+}
+
+/**
+ * The 09:30 IST entry price of one stock on a session: the open of its first one-minute candle at or after
+ * 09:30 (Kite sends none for a minute without a trade), as exact decimal text with that minute as its
+ * auction, or null when Kite has no candle from 09:30 to 09:35 that day. Paced and retried like day candles.
+ * @param {{ token: number, date: string, auth: { apiKey: string, accessToken: string }, fetchImpl?: typeof fetch,
+ *   pacer: { wait: () => Promise<void> }, sleep?: (ms: number) => Promise<unknown> }} args
+ * @returns {Promise<{ price: string, auction: string } | null>}
+ */
+export async function fetchEntryPrice({ token, date, auth, fetchImpl = globalThis.fetch, pacer, sleep = defaultSleep }) {
+  const body = await kiteJson(historicalEntryPath(token, date), { auth, fetchImpl, pacer, sleep, retry: true, area: AREA_HISTORICAL });
+  if (!body || body.status !== 'success' || !body.data || typeof body.data !== 'object' || !Array.isArray(body.data.candles)) {
+    throw new AdapterError({ code: 'http_error', area: AREA_HISTORICAL, problem: 'Kite answered without {status: success, data: {candles: [...]}}', status: 200 });
+  }
+  for (const candle of body.data.candles) {
+    const at = Array.isArray(candle) ? String(candle[0]) : '';
+    if (at.slice(0, 10) === date && at.slice(11, 16) >= '09:30') return { price: decimalFromFloat(candle[1]), auction: at.slice(11, 16) };
+  }
+  return null;
+}
+
 /** The code and wording of an error from a src/ check; while INTEGRATE has not added a history code, ContractError refuses it with a TypeError (decision D02). */
 function innerError(error) {
   if (error instanceof ContractError) return { code: error.code, message: error.message };

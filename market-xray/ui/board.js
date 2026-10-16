@@ -1,5 +1,5 @@
-// The board (ui/board.html): the Setups tab and the Calls tab's Day by day, Cumulative and
-// Overall sheets, from data/board.json, which npm run calls writes. Every string comes from that
+// The board (ui/board.html): the Setups tab and the Calls tab's one view, from data/board.json,
+// which npm run calls writes. Every string comes from that
 // file and is inserted with textContent; this module adds only the load error. A same-origin
 // fetch, no timers and no clock: the board carries the time it was computed. The chosen tab and
 // sheet live in the URL hash, so a reload after npm run calls stays on them.
@@ -12,10 +12,10 @@ function el(doc, tag, className, text) {
   return node;
 }
 
-/** A block: its heading, a table when it has rows, then its lines. */
+/** A block: its heading, a table when it has rows, its lines, then its inner blocks; a collapsed block opens on demand. */
 function blockNode(doc, block) {
-  const section = el(doc, 'section', 'board-block');
-  section.append(el(doc, 'h3', 'board-heading', block.heading));
+  const section = el(doc, block.collapsed ? 'details' : 'section', 'board-block');
+  section.append(el(doc, block.collapsed ? 'summary' : 'h3', 'board-heading', block.heading));
   if (Array.isArray(block.rows)) {
     const head = el(doc, 'tr');
     for (const column of block.columns) {
@@ -38,6 +38,7 @@ function blockNode(doc, block) {
     section.append(scroll);
   }
   for (const line of block.lines ?? []) section.append(el(doc, 'p', 'board-line', line));
+  for (const inner of block.blocks ?? []) section.append(blockNode(doc, inner));
   return section;
 }
 

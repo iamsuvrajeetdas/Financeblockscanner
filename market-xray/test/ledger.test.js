@@ -181,3 +181,44 @@ test('LEDGER-8 the coin arm: Fisher-Yates over the stocks passing G1 and G2, dra
   const mean = (calls) => divRoundHalfAway(calls[0].afterCostReturnPpm + calls[1].afterCostReturnPpm, 2);
   assert.deepEqual(paired, { days: 1, meanDifferencePpm: mean(ledger.scanner.calls) - mean(ledger.coin.calls) });
 });
+
+test('LEDGER-9 the 09:30 settlement: every call enters at 09:30 on the session after D, however late its seal; it waits for that price, and a held stock opens nothing', () => {
+  const seals = [
+    sealOf('2026-10-14', '2026-10-15T13:18:00+05:30', { buying: ['POLY', 'OPP'] }, '2026-10-15T13:20:00+05:30'),
+    sealOf('2026-10-15', '2026-10-16T12:22:00+05:30', { buying: ['POLY'], selling: ['OPP', 'WAIT'] }),
+  ];
+  const bars = { POLY: barsOf('2026-10-21', { '2026-10-21': ['104.00', '105.00'] }), OPP: barsOf('2026-10-21'), WAIT: barsOf('2026-10-21') };
+  const entryPrices = {
+    POLY: { '2026-10-15': { price: '100.50', auction: '09:30' }, '2026-10-16': { price: '101.00', auction: '09:30' } },
+    OPP: { '2026-10-15': { price: '99.00', auction: '09:31' }, '2026-10-16': { price: '98.00', auction: '09:30' } },
+  };
+  const run = (prices) => callLedger({ asOf: '2026-10-22T09:00:00+05:30', seals, bars, calendar: calendarThrough('2026-10-21', '2026-10-22T09:00:00+05:30'),
+    constants: RULE_SET.constants, costs: COSTS, entryPrices: prices }).scanner.calls;
+  const [poly, opp, polyAgain, oppShort, wait] = run(entryPrices);
+  // Sealed at 13:20 on 15 Oct, yet entered at that morning's 09:30 price; the exit is the 5th session's close after D (21 Oct).
+  assert.deepEqual([poly.entry, poly.exit.date, poly.exit.auction, poly.exit.price, poly.exit.reason], [{ date: '2026-10-15', auction: '09:30', price: '100.50' },
+    '2026-10-21', 'close', '105.00', 'horizon']);
+  assert.deepEqual(opp.entry, { date: '2026-10-15', auction: '09:31', price: '99.00' }, 'the first minute with a trade at or after 09:30');
+  assert.deepEqual([opp.exit.date, opp.exit.auction, opp.exit.price, opp.exit.reason], ['2026-10-16', '09:30', '98.00', 'opposite_call'], 'the sell call\'s 09:30 price');
+  assert.deepEqual([polyAgain.status, polyAgain.repeatOf], ['repeat', '2026-10-14'], 'already held: nothing is averaged');
+  assert.deepEqual([oppShort.status, oppShort.entry], ['open', { date: '2026-10-16', auction: '09:30', price: '98.00' }], 'its horizon is the 22 Oct close');
+  assert.deepEqual([wait.status, wait.due], ['awaiting_entry', { date: '2026-10-16', auction: '09:30' }], 'no 09:30 price yet: it waits, never moving to a later price');
+  // Without its price the first call waits too, and the second POLY call is no repeat until the first has entered.
+  const [polyWaiting] = run({ ...entryPrices, POLY: {} });
+  assert.deepEqual([polyWaiting.status, polyWaiting.due], ['awaiting_entry', { date: '2026-10-15', auction: '09:30' }]);
+});
+
+test('LEDGER-10 a call entering today shows its 09:30 entry before today\'s bar is final, marked at that price with no close yet', () => {
+  const seals = [sealOf('2026-10-15', '2026-10-16T12:22:00+05:30', { buying: ['TODAY'] })];
+  const bars = { TODAY: barsOf('2026-10-15') };
+  const ledgerAt = (asOf, prices) => callLedger({ asOf, seals, bars, calendar: calendarThrough('2026-10-15', asOf), constants: RULE_SET.constants, costs: COSTS,
+    entryPrices: prices }).scanner.calls[0];
+  const today = ledgerAt('2026-10-16T12:30:00+05:30', { TODAY: { '2026-10-16': { price: '100.00', auction: '09:30' } } });
+  assert.deepEqual([today.status, today.entry, today.mark, today.returnPpm], ['open', { date: '2026-10-16', auction: '09:30', price: '100.00' },
+    { date: '2026-10-16', price: '100.00', noCloseYet: true }, 0]);
+  assert.ok(today.afterCostReturnPpm < 0, 'only the costs so far');
+  // A price dated after asOf is never used, and without a price the call waits.
+  assert.equal(ledgerAt('2026-10-16T12:30:00+05:30', { TODAY: { '2026-10-19': { price: '100.00', auction: '09:30' } } }).status, 'awaiting_entry');
+  assert.equal(ledgerAt('2026-10-16T12:30:00+05:30', {}).status, 'awaiting_entry');
+});
+

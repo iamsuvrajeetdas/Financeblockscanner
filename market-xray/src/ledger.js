@@ -7,7 +7,9 @@
 // else never. It exits at the close of the 5th full session after D, or earlier at an opposite
 // call's entry auction; a same-side call while it is open is a repeat and opens nothing. An
 // auction without a valid price (no bar, missing in source, or a close that differs) moves to the
-// next auction, labelled. Exact integers only: returns in ppm, money in integer paise held as
+// next auction, labelled. With entryPrices, a labelled settlement over the same seals: every call
+// enters at the 09:30 IST price of the first full session after D, whenever it was sealed, and waits
+// until that price is given. Exact integers only: returns in ppm, money in integer paise held as
 // plain Numbers (at most about 10^13, far below 2^53). The coin arm is drawn from the seal's own
 // hash, so it is fixed at seal time; the job passes the SHA-256 draws, since src has no hash (PORT).
 import { ContractError } from './errors.js';
@@ -88,8 +90,11 @@ function pricesOf(rows, days) {
   };
 }
 
-/** Walk one arm's calls on one stock through its auctions (§4): exits first, then entries in seal order. */
-function walkStock(calls, priceAt, last, days, settle) {
+/**
+ * Walk one arm's calls on one stock through its auctions (§4): exits first, then entries in seal order.
+ * entryAt(c, x) is call c's entry {price, auction} at auction x, or null to keep it waiting.
+ */
+function walkStock(calls, priceAt, entryAt, last, settle) {
   const arriving = calls.filter((c) => c.sched !== undefined).sort((p, q) => p.sched - q.sched);
   let pos = null;
   let pending = [];
@@ -105,19 +110,21 @@ function walkStock(calls, priceAt, last, days, settle) {
       if (pos !== null && pos.side === c.side) settle.repeat(c, pos);
       else pending.push(c);
     }
-    if (price === null || pending.length === 0) continue;
+    const waiting = [];
     for (const c of pending) {
-      if (x >= c.horizon) settle.notEntered(c, 'horizon_passed');
+      const entry = entryAt(c, x);
+      if (entry === null) waiting.push(c);
+      else if (x >= c.horizon) settle.notEntered(c, 'horizon_passed');
       else if (pos !== null && pos.side === c.side) settle.repeat(c, pos);
       else {
-        if (pos !== null) settle.exit(pos, x, price, 'opposite_call', c.sched);
-        settle.enter(c, x, price);
+        if (pos !== null) settle.exit(pos, x, entry.price, 'opposite_call', c.sched, entry.auction);
+        settle.enter(c, x, entry);
         pos = c;
       }
     }
-    pending = [];
+    pending = waiting;
   }
-  for (const c of pending) c.out.due = auctionOf(days, c.sched);
+  for (const c of pending) settle.awaiting(c);
   return pos;
 }
 
@@ -129,38 +136,49 @@ function settleArm(calls, ctx) {
     if (!prices.has(symbol)) prices.set(symbol, pricesOf(ctx.bars[symbol], days));
     return prices.get(symbol);
   };
+  const at0930 = ctx.entryPrices !== undefined;
   for (const c of calls) {
     c.out = { dataDate: c.dataDate, side: c.side, rank: c.rank, symbol: c.symbol, status: 'awaiting_entry' };
     const after = days.findIndex((d) => d > c.dataDate);
     c.horizon = 2 * ((after < 0 ? days.length : after) + k.horizonSessions - 1) + 1;
+    // 09:30 settlement: the first full session after D, at 09:30 IST, however late the seal (slot 2p: after the open, before the close).
+    if (at0930) {
+      if (after >= 0) c.sched = 2 * after;
+      continue;
+    }
     const p = days.findIndex((d) => d >= istDate(c.at));
     if (p < 0) continue;
     if (k.openBasisAllowed && c.at < istAt(days[p], k.openAuctionIst)) c.sched = 2 * p;
     else if (c.at < istAt(days[p], k.closeAuctionIst)) c.sched = 2 * p + 1;
     else Object.assign(c.out, { status: 'not_entered', reason: 'auction_before_seal' });
   }
+  const entryAtOf = (priceAt) => (at0930
+    ? (c, x) => (x === c.sched ? ctx.entryPrices[c.symbol]?.[days[x >> 1]] ?? null : null)
+    : (c, x) => (priceAt(x) === null ? null : { price: priceAt(x), auction: auctionOf(days, x).auction }));
   const settle = {
-    enter(c, x, price) {
-      Object.assign(c.out, { status: 'open', entry: { ...auctionOf(days, x), price, ...(x === c.sched ? {} : { movedFrom: auctionOf(days, c.sched) }) } });
-      Object.assign(c, { entryAuction: x, entryPrice: price });
+    enter(c, x, entry) {
+      Object.assign(c.out, { status: 'open', entry: { date: days[x >> 1], auction: entry.auction, price: entry.price,
+        ...(x === c.sched ? {} : { movedFrom: auctionOf(days, c.sched) }) } });
+      Object.assign(c, { entryAuction: x, entryPrice: entry.price });
     },
-    exit(c, x, price, reason, due) {
+    exit(c, x, price, reason, due, auction = auctionOf(days, x).auction) {
       const m = money(c.side, c.entryPrice, price, notional, costs);
       const result = m.returnPpm >= k.flatBandPpm ? 'correct' : m.returnPpm <= -k.flatBandPpm ? 'incorrect' : 'flat';
-      Object.assign(c.out, { status: 'closed', exit: { ...auctionOf(days, x), price, reason, ...(x === due ? {} : { movedFrom: auctionOf(days, due) }) }, ...m, result });
+      Object.assign(c.out, { status: 'closed', exit: { date: days[x >> 1], auction, price, reason, ...(x === due ? {} : { movedFrom: auctionOf(days, due) }) }, ...m, result });
       c.exitAuction = x;
     },
     repeat(c, pos) { Object.assign(c.out, { status: 'repeat', repeatOf: pos.dataDate }); },
     notEntered(c, reason) { Object.assign(c.out, { status: 'not_entered', reason }); },
+    awaiting(c) { c.out.due = { date: days[c.sched >> 1], auction: at0930 ? '09:30' : auctionOf(days, c.sched).auction }; },
   };
   const bySymbol = new Map();
   for (const c of calls) bySymbol.set(c.symbol, [...(bySymbol.get(c.symbol) ?? []), c]);
   for (const [symbol, list] of bySymbol) {
     const priceAt = priceOf(symbol);
-    const open = walkStock(list, priceAt, last, days, settle);
+    const open = walkStock(list, priceAt, entryAtOf(priceAt), last, settle);
     if (open === null) continue;
     // An open call is marked at its stock's latest valid close since entry (its entry price before one), costs estimated.
-    let mark = { date: days[open.entryAuction >> 1], price: open.entryPrice };
+    let mark = { date: days[open.entryAuction >> 1], price: open.entryPrice, noCloseYet: true };
     for (let x = open.entryAuction | 1; x <= last; x += 2) if (priceAt(x) !== null) mark = { date: days[x >> 1], price: priceAt(x) };
     Object.assign(open.out, { mark, ...money(open.side, open.entryPrice, mark.price, notional, costs) });
   }
@@ -215,21 +233,29 @@ function bookDays(calls, { days, notional, bookPaise, costs }, priceOf, last) {
 /**
  * The ledger of every sealed call, on read.
  * @param {{ asOf: string, seals: { seal: object, hash: string, insertedAt?: string | null }[], bars: Record<string, object[]>,
- *   calendar: object, constants: object, costs: object, u?: (hash: string, i: number) => bigint }} args
+ *   calendar: object, constants: object, costs: object, u?: (hash: string, i: number) => bigint,
+ *   entryPrices?: Record<string, Record<string, { price: string, auction: string }>> }} args
  *   seals: one rule set's seals in data-day order (the parsed seal JSON, its hash and the store's insert time);
  *   bars: each symbol's stored bar rows ({sessionDate, open, close, closeCheck, missingInSourceSince});
  *   calendar: the universe's SessionCalendar; constants: RULE_SET.constants; costs: COSTS;
- *   u: the coin arm's draws, u(hash, i) the first 8 bytes of SHA-256 of `<hash>:<i>`; without it there is no coin arm.
+ *   u: the coin arm's draws, u(hash, i) the first 8 bytes of SHA-256 of `<hash>:<i>`; without it there is no coin arm;
+ *   entryPrices: the 09:30 settlement, each symbol's entry price by session date and the minute it was taken
+ *   (auction '09:30', or a later minute when that one had no trade); without it, the rule set's auction entries.
  * @returns {{ asOf: string, scanner: { calls: object[], days: object[] }, coin: { calls: object[], days: object[] } | null }}
  */
 export function callLedger(args) {
-  const a = readArgs('callLedger', args, ['asOf', 'seals', 'bars', 'calendar', 'constants', 'costs'], ['u']);
+  const a = readArgs('callLedger', args, ['asOf', 'seals', 'bars', 'calendar', 'constants', 'costs'], ['u', 'entryPrices']);
   const asOfMs = parseInstant(a.asOf, { kind: 'callLedger', field: 'ctx.asOf' });
   const short = confirmedShortIndexes(a.calendar);
   const k = a.constants['call-swing-1'];
-  // Full sessions final at asOf: a short session is never an entry, exit, mark or horizon session.
-  const days = a.calendar.sessions.filter((d, i) => !short.has(i) && barFinalAt(d) <= asOfMs);
-  const ctx = { days, bars: a.bars, prices: new Map(), k, costs: a.costs, notional: 100 * k.notionalRupees, bookPaise: 100 * k.bookRupees };
+  // Full sessions final at asOf: a short session is never an entry, exit, mark or horizon session. With 09:30 entries,
+  // a later day up to asOf's IST date counts for entries only, when a 09:30 price shows it traded (its bar is not final).
+  const final = a.calendar.sessions.filter((d, i) => !short.has(i) && barFinalAt(d) <= asOfMs);
+  const today = istDate(asOfMs);
+  const inProgress = a.entryPrices === undefined ? [] : [...new Set(Object.values(a.entryPrices).flatMap((byDate) => Object.keys(byDate)))]
+    .filter((d) => d > (final.at(-1) ?? '') && d <= today).sort();
+  const days = [...final, ...inProgress];
+  const ctx = { days, bars: a.bars, prices: new Map(), k, costs: a.costs, notional: 100 * k.notionalRupees, bookPaise: 100 * k.bookRupees, entryPrices: a.entryPrices };
   const scanner = [];
   const coin = [];
   for (const { seal, hash, insertedAt } of a.seals) {

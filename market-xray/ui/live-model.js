@@ -10,7 +10,7 @@ import {
   unavailable, RECORD_FIELDS, toPrice, comparePrice, formatPrice,
 } from '../src/index.js';
 import { SEP, STATUS, TEXT, MISSING_LABELS, LABELS, formatCount, formatRupees, asOfText } from '../src/text.js';
-import { istInstant, dayDiff } from '../src/time.js';
+import { dayDiff } from '../src/time.js';
 import { addDays } from '../src/exact.js';
 import { RULE_SET } from '../src/rule-sets.js';
 import { isUnsafeChar } from '../src/errors.js';
@@ -336,7 +336,6 @@ const shortDate = (date) => formatDate(date).slice(0, 6);
 const SWING = RULE_SET.constants['call-swing-1'];
 // 05 Jan 1970 was a Monday. No holiday list is connected, so a weekday stands for a session.
 const isWeekday = (date) => dayDiff('1970-01-05', date) % 7 < 5;
-const atIst = (date, hhmm) => istInstant(date, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5)));
 
 function weekdaysAfter(date, n) {
   const out = [];
@@ -344,17 +343,8 @@ function weekdaysAfter(date, n) {
   return out;
 }
 
-/**
- * The paper entry of rule set call-swing-1: the first weekday on or after the seal's IST date, at its
- * open auction when sealed before it, else at its close auction; null when sealed after that close.
- */
-function entryOf(sealMs) {
-  let day = istDate(sealMs);
-  while (!isWeekday(day)) day = addDays(day, 1);
-  if (SWING.openBasisAllowed && sealMs < atIst(day, SWING.openAuctionIst)) return { date: day, auction: 'open' };
-  if (sealMs < atIst(day, SWING.closeAuctionIst)) return { date: day, auction: 'close' };
-  return null;
-}
+/** The paper entry the Calls tab settles (BOARD): 09:30 IST on the first weekday after the data day, however late the seal. */
+const entryOf = (dataDate) => ({ date: weekdaysAfter(dataDate, 1)[0], auction: '09:30' });
 
 const CHART = Object.freeze({ width: 640, height: 200, left: 6, right: 110, top: 16, bottom: 24, sessions: 22 });
 const SPARK = Object.freeze({ width: 120, height: 32, closes: 20 });
@@ -381,14 +371,14 @@ function chartOf(row, dataDate, entry, exitDate, asOfMs) {
   const right = CHART.width - CHART.right + 6;
   return {
     width: CHART.width, height: CHART.height, scale: `${r1(lo)}:${r1(hi)}`,
-    label: C.chartLabel(row.symbol, rupees(row.zoneLow), rupees(row.zoneHigh), entry === null ? null : `${shortDate(entry.date)} ${entry.auction}`, shortDate(exitDate), buying),
+    label: C.chartLabel(row.symbol, rupees(row.zoneLow), rupees(row.zoneHigh), `${shortDate(entry.date)} ${entry.auction}`, shortDate(exitDate), buying),
     zone: { x: xOf(0), width: r1(xOf(dates.length - 1) - xOf(0)), y: yOf(num(row.zoneHigh)), height: r1(yOf(num(row.zoneLow)) - yOf(num(row.zoneHigh))), side: row.side },
     zoneHigh: { x: right, y: yOf(num(row.zoneHigh)), text: rupees(row.zoneHigh) },
     zoneLow: { x: right, y: yOf(num(row.zoneLow)), text: rupees(row.zoneLow) },
     closes: past.map((b, i) => `${xOf(i)},${yOf(num(b.close))}`).join(' '),
     last: past.length === 0 ? null : { x: xOf(past.length - 1), y: yOf(num(past[past.length - 1].close)) },
     now: row.now === null || !at.has(today) ? null : { x: xOf(at.get(today)), y: yOf(num(row.now.price)), text: rupees(row.now.price) },
-    entry: entry === null || !at.has(entry.date) ? null : { x: xOf(at.get(entry.date)), text: buying ? C.mark.buy(shortDate(entry.date), entry.auction) : C.mark.short(shortDate(entry.date), entry.auction) },
+    entry: !at.has(entry.date) ? null : { x: xOf(at.get(entry.date)), text: buying ? C.mark.buy(shortDate(entry.date), entry.auction) : C.mark.short(shortDate(entry.date), entry.auction) },
     exit: { x: xOf(at.get(exitDate)), text: buying ? C.mark.sell(shortDate(exitDate)) : C.mark.cover(shortDate(exitDate)) },
     axis: { y: CHART.height - 6, first: { x: xOf(0), text: past.length === 0 ? '' : shortDate(past[0].date) }, data: past.length === 0 ? null : { x: xOf(past.length - 1), text: shortDate(dataDate) } },
   };
@@ -416,18 +406,15 @@ function sparkOf(row, dataDate) {
   };
 }
 
-/** The seal's paper entry (null when not entered) and exit date under call-swing-1. */
-const planOf = (calls) => ({ entry: entryOf(calls.sealedAtMs), exit: weekdaysAfter(calls.dataDate, SWING.horizonSessions).at(-1) });
+/** The seal's paper entry and its exit date, the close of the 5th weekday after the data day. */
+const planOf = (calls) => ({ entry: entryOf(calls.dataDate), exit: weekdaysAfter(calls.dataDate, SWING.horizonSessions).at(-1) });
 
 /** The sealed-calls panel as display strings and chart geometry, one group per side in rank order, or null without calls. */
 function callsViewOf(calls, asOfMs) {
   if (calls === null) return null;
   const C = LIVE_COPY.calls;
   const { entry, exit: exitDate } = planOf(calls);
-  const plan = (side) => {
-    if (entry === null) return C.notEntered(shortDate(istDate(calls.sealedAtMs)));
-    return C.plan[side](`${shortDate(entry.date)} ${entry.auction}`, shortDate(exitDate), SWING.horizonSessions, shortDate(calls.dataDate));
-  };
+  const plan = (side) => C.plan[side](`${entry.auction} on ${shortDate(entry.date)}`, shortDate(exitDate), SWING.horizonSessions, shortDate(calls.dataDate));
   return {
     title: C.title,
     meta: C.meta(formatDate(calls.dataDate), formatTimeRelative(calls.sealedAtMs, asOfMs), calls.ruleSetId),
@@ -614,7 +601,7 @@ function chartOfStock(stock, calls, call) {
       symbol: stock.symbol, label: K.label(stock.symbol, ...span), bars: stock.bars,
       zone: call === null ? null : { side: call.side, low: call.zoneLow, high: call.zoneHigh, from: call.baseDate, to: plan.exit },
       marks: call === null ? [] : [
-        ...(plan.entry === null ? [] : [{ kind: 'entry', date: plan.entry.date, text: entryText(plan.entry) }]),
+        { kind: 'entry', date: plan.entry.date, text: entryText(plan.entry) },
         { kind: 'exit', date: plan.exit, text: (buying ? C.mark.sell : C.mark.cover)(shortDate(plan.exit)) },
       ],
     },

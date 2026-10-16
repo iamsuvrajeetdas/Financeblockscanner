@@ -16,7 +16,7 @@ The launch plan is `../NEXT_SESSION.md` (SPEC.md §9 and §17, rules SCAN and SE
 - canonical JSON, with seals hashed into one chain per rule set;
 - migration `002_scan_calls.sql` (`call_seals`, write-once) with `902_drop_scan_calls.sql`, and `putSeal`/`getSeals` in both stores;
 - `npm run scan -- --store local|supabase [--dry-run]`;
-- the morning chain: bars, the scan and `npm run calls` (the board) from 08:02 IST, then the lists, the universe and history from 09:00.
+- the morning chain: bars and the scan from 08:02 IST, the lists, the universe and history from 09:00, then `npm run calls` (the board, with the day's 09:30 entries) from 09:35.
 
 On real data, 15 Oct 2026:
 - Migration 002 is applied to Supabase; `storage:check` passes with RLS on 8/8 tables.
@@ -30,7 +30,7 @@ Built on 15 Oct (steps 8-11, rules LEDGER, REPLAY and BOARD):
 - review finding 3: without a list of D's month, the scan falls back to the previous month's ticks, so a missed login on a month's first weekday no longer seals that day empty;
 - `src/ledger.js`: every sealed call settled on read from the seals and the current bars (entry, exit, result, P&L and costs in paise, each arm's ₹50 lakh book), with a coin arm drawn from each seal's hash;
 - `npm run replay -- --store local|supabase`, written to `data/replay/<ruleSetId>.json`;
-- `npm run calls -- --store local|supabase`: the hash-chain check, the three sheets and `data/board.json`, shown by `ui/board.html` under `npm run ui`.
+- `npm run calls -- --store local|supabase`: the hash-chain check and the one Calls view (09:30 entries from Kite's minute candles, amounts by volume), written to `data/board.json` and shown by `ui/board.html`.
 
 On real data, 15 Oct 2026 (16:40 IST):
 - `npm run calls -- --store supabase`: hash chain verified (1 seal); the 14 Oct seal's 10 calls are awaiting entry at the 15 Oct close.

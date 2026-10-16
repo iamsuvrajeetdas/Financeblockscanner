@@ -35,15 +35,17 @@ const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 /** A session's daily bar is final from 08:00 IST the next day (BARS); the refresh fetches it from 08:02. */
 export const BARS_READY_IST = Object.freeze({ hour: 8, minute: 2 });
+/** The calls enter at 09:30 IST (BOARD): the Calls tab is refreshed once that minute's candles exist. */
+export const ENTRIES_READY_IST = Object.freeze({ hour: 9, minute: 35 });
 
 /** The morning refresh in order, each step from its IST time; a failed step never stops the next. */
 export const REFRESH_STEPS = Object.freeze([
   { name: 'bars', at: BARS_READY_IST, args: ['adapters/kite/daily-bars.js'] },
   { name: 'scan', at: BARS_READY_IST, args: ['jobs/scan.js'] },
-  { name: 'calls', at: BARS_READY_IST, args: ['jobs/calls.js'] },
   { name: 'instruments', at: FALLBACK_READY_IST, args: ['adapters/kite/instruments.js'] },
   { name: 'universe', at: FALLBACK_READY_IST, args: ['adapters/kite/build-universe.js'] },
   { name: 'history', at: FALLBACK_READY_IST, args: ['jobs/history.js', '--universe'] },
+  { name: 'calls', at: ENTRIES_READY_IST, args: ['jobs/calls.js'] },
 ].map((step) => Object.freeze({ ...step, args: Object.freeze(step.args) })));
 
 /** Reminder texts. The three that name the login deadline take it as HH:MM IST (loginDeadline). */

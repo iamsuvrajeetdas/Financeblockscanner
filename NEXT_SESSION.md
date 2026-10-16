@@ -1,4 +1,4 @@
-# Next session: start here (updated 16 Oct 2026, 12:50 IST)
+# Next session: start here (updated 16 Oct 2026, 14:59 IST)
 
 ## Prompt to paste into the next session
 
@@ -21,7 +21,7 @@ Rules:
 - src stays pure: no node: imports, and every function takes asOf.
 - Never push or merge without the user's yes.
 
-Context: the first live calls (data day 14 Oct) entered at the 15 Oct close and exit about 22 Oct; the 15 Oct seal's calls enter at the 16 Oct close. Kite access ends 12 Nov unless renewed; the renewal decision (about 5 Nov) rests on data/replay/rs-720102371efd.json, shown on the board's Overall sheet.
+Context: the Calls tab settles every call at 09:30 IST on the session after its data day (a labelled settlement over the frozen rule set's seals): the 14 Oct calls entered at 09:30 on 15 Oct and exit at the 21 Oct close, the 15 Oct calls at 09:30 on 16 Oct, exiting at the 22 Oct close. Kite access ends 12 Nov unless renewed; the renewal decision (about 5 Nov) rests on data/replay/rs-720102371efd.json, shown in the Calls tab's Details block.
 
 Done when each item is built with its test, all tests pass in the three time zones, the work is committed on call-ledger-launch, and the Status section of this file says what is built.
 ```
@@ -30,11 +30,18 @@ This file is the launch plan. On 14 Oct the plan in `market-xray/CALL_LEDGER_SPE
 
 ## Status
 
-Updated 16 Oct 2026, 12:50 IST. **Steps 0-11 are built and pushed. On 16 Oct `npm run calls` joined the morning chain and review findings 1, 4, 5 and 6 were fixed, committed on `call-ledger-launch` and not pushed. Next: "Still to build" below.**
+Updated 16 Oct 2026, 14:59 IST. **Steps 0-11 are built and pushed. On 16 Oct `npm run calls` joined the morning chain, review findings 1, 4, 5 and 6 were fixed, the chart dashboard landed, and the Calls tab became one view with 09:30 entries and amounts by volume; all committed on `call-ledger-launch`, not pushed. Next: "Still to build" below.**
 
-- **Code:** branch `call-ledger-launch` on GitHub, on top of `main` (b65e526); steps 0-11 are pushed (through 4dc28c4); the 16 Oct work is committed locally, not pushed; not merged to `main`. 534 tests pass in all three time zones.
+- **Code:** branch `call-ledger-launch` on GitHub, on top of `main` (b65e526); steps 0-11 are pushed (through 4dc28c4); the 16 Oct work is committed locally, not pushed; not merged to `main`. 546 tests pass in all three time zones.
 - **Built on 16 Oct:**
-  - The board in the morning chain: `calls` is a `REFRESH_STEPS` step from 08:02, after the scan (KITE-50), so `data/board.json` is fresh every morning. It takes about 2 minutes on Supabase.
+  - The board in the morning chain: `calls` is the last `REFRESH_STEPS` step, from 09:35 once the 09:30 candles exist (KITE-50), so `data/board.json` is fresh every morning. It takes about 2 minutes on Supabase.
+  - The Calls tab is one view (BOARD-1 to 5, LEDGER-9, 10), per your 16 Oct request:
+    - every call enters at 09:30 IST on the session after its data day, however late the seal, at the open of its first one-minute candle from 09:30 (Kite), labelled when sealed after it; this is a settlement over the same seals, and rs-720102371efd and its chain are untouched;
+    - the prices are kept in `data/entries.json`, so later runs need no Kite session;
+    - amounts by sealed volume: below 2× ₹7,500, 2× to below 3× ₹10,000, 3× or more ₹12,500; P&L is the amount times the after-cost return; shares to one decimal;
+    - per call day: amount and entry, shares, latest close or exit, ▲/▼ after costs, P&L, status (awaiting entry, open · exits <date>, closed <date>, already held from <date>) and the day total; then the overall total, its sign and the running total by day; the replay and random picks fold into Details;
+    - the live page's plan reads "Paper buy at 09:30 on 16 Oct", to match.
+  - On real data at 14:56 IST: 36/36 09:30 prices read; 14 Oct calls −₹178.29 (▼ −0.16% on ₹1,12,500); 15 Oct calls −₹114.07, costs only so far; overall −₹292.36 (▼ −0.16% on ₹1,82,500), negative; POLYCAB on 15 Oct is already held from 14 Oct.
   - Finding 1's leftover (SERVE-15): the live server runs one seal read at a time, the first when it starts listening, and no payload waits for it, so a slow or failing Supabase never stalls the prices.
   - Finding 4 (SEAL-7): `sealedAt` is taken when the seal is built, after the series load.
   - Finding 5 (STORE-20): the local store writes a seal exclusively (a hard link that refuses an existing file), so an overlapping run gets `already_sealed` instead of overwriting.
@@ -42,10 +49,10 @@ Updated 16 Oct 2026, 12:50 IST. **Steps 0-11 are built and pushed. On 16 Oct `np
 - **Dashboard (another session):** branch `dashboard-chart` in the worktree `~/code/Financeblockscanner-dashboard`, 3 commits on 25f12d5, not pushed: a candle chart on the live lookup with the sealed zone and paper marks, a watchlist of the sealed calls with sparklines, and Key info. Its session is "Build KLineChart dashboard, volume only (steps 1-4)"; its hand-over is `dashboard-steps-1-4.md` in the parent session's shared notes folder.
 - **Live:**
   - Rule set `rs-720102371efd`, frozen at 2026-10-15T00:36:00+05:30 (`openBasisAllowed` true: five stocks' 13 Oct Kite opens matched NSE's).
-  - First live seal: data day 14 Oct, sealed 15 Oct 13:18 IST, hash verified, coverage 213/213. Entered at the 15 Oct close.
+  - First live seal: data day 14 Oct, sealed 15 Oct 13:18 IST, hash verified, coverage 213/213. Entered at 09:30 on 15 Oct under the Calls tab's settlement (the frozen rule's own entry was the 15 Oct close).
     - Buying: POLYCAB, TCS, HCLTECH, KPITTECH, BANKINDIA.
     - Selling: JSWENERGY, TIINDIA, ADANIENSOL, JSWSTEEL, RBLBANK.
-  - Second seal: data day 15 Oct, sealed 16 Oct about 12:22 IST, hash chain verified (2 seals); its 8 calls enter at the 16 Oct close.
+  - Second seal: data day 15 Oct, sealed 16 Oct about 12:22 IST, hash chain verified (2 seals); its calls entered at 09:30 on 16 Oct (POLYCAB already held).
     - Buying: INDIANB, PERSISTENT, BHEL, POLYCAB, UNIONBANK.
     - Selling: ICICIPRULI, MARICO, NMDC.
   - Supabase is at migration 002, with RLS on 8/8 tables and bars through 14 Oct.
@@ -71,12 +78,12 @@ Updated 16 Oct 2026, 12:50 IST. **Steps 0-11 are built and pushed. On 16 Oct `np
 
 ## Daily routine
 
-1. **By 08:45 IST:** log in to Kite on the page the 07:45 job opens. The job then runs `bars:fetch`, `scan` and `calls` from 08:02, which seals that day's calls and refreshes the board; a seal before 09:00 enters at the open. From 09:00 it refreshes the instrument lists, the universe and history.
+1. **By 08:45 IST:** log in to Kite on the page the 07:45 job opens. The job then runs `bars:fetch` and `scan` from 08:02, which seals that day's calls; from 09:00 it refreshes the instrument lists, the universe and history; from 09:35 `calls` refreshes the board with the 09:30 entries.
 2. **After 09:00:** run `cd ~/code/Financeblockscanner/market-xray && npm run live -- --store supabase` and open http://127.0.0.1:4175/ui/live.html. The page lists the sealed calls with live prices, and each call opens its order book.
 3. **For results:** run `npm run ui` and open http://127.0.0.1:4174/ui/board.html (Setups and Calls). The morning chain wrote it; `npm run calls -- --store supabase` refreshes it later in the day.
 4. **If the login was missed:**
    1. Run `npm run kite:login` and log in on this Mac.
-   2. Run `MX_STORE=supabase npm run kite:morning`, before 15:15 IST so the calls enter at the close.
+   2. Run `MX_STORE=supabase npm run kite:morning`. The calls still enter at that morning's 09:30 price, labelled with the seal time.
    3. Start the live page.
 
 ## Still to build

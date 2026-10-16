@@ -49,10 +49,9 @@ export const LIVE_COPY = Object.freeze({
     side: Object.freeze({ buying: (n) => `Buying · ${n}`, selling: (n) => `Selling · ${n}` }),
     noPrice: 'no price yet',
     plan: Object.freeze({
-      buying: (entry, exit, days, dataDate) => `Paper buy at the ${entry} · paper sell at the ${exit} close, the ${days}th trading day after ${dataDate} if no holiday falls between`,
-      selling: (entry, exit, days, dataDate) => `Paper short sale at the ${entry} · buy back at the ${exit} close, the ${days}th trading day after ${dataDate} if no holiday falls between`,
+      buying: (entry, exit, days, dataDate) => `Paper buy at ${entry} · paper sell at the ${exit} close, the ${days}th trading day after ${dataDate} if no holiday falls between`,
+      selling: (entry, exit, days, dataDate) => `Paper short sale at ${entry} · buy back at the ${exit} close, the ${days}th trading day after ${dataDate} if no holiday falls between`,
     }),
-    notEntered: (date) => `Not entered: sealed after the ${date} closing auction`,
     why: (dataDate, close, ratio, baseDate) => `Why: on ${dataDate} it closed at ${close} with ${ratio} its usual volume (the median of the 20 sessions before), at or near the zone set on ${baseDate}`,
     mark: Object.freeze({
       buy: (date, auction) => `BUY ${date} ${auction}`,
@@ -60,7 +59,7 @@ export const LIVE_COPY = Object.freeze({
       sell: (date) => `SELL ${date} close`,
       cover: (date) => `BUY BACK ${date} close`,
     }),
-    chartLabel: (symbol, low, high, entry, exit, buying) => `${symbol}: daily closes, zone ${low}–${high}, ${entry === null ? 'not entered' : `${buying ? 'paper buy' : 'paper short sale'} ${entry}`}, ${buying ? 'paper sell' : 'buy back'} ${exit} close`,
+    chartLabel: (symbol, low, high, entry, exit, buying) => `${symbol}: daily closes, zone ${low}–${high}, ${buying ? 'paper buy' : 'paper short sale'} ${entry}, ${buying ? 'paper sell' : 'buy back'} ${exit} close`,
     note: 'How to read: each chart shows daily closes up to the data day, the shaded zone (a recent day of at least twice the usual volume; for buying it closed near its high, for selling near its low), today\'s price as a dot, and the paper BUY and SELL points the rules set. These are paper calls, not advice. The same rules replayed over three years of past bars are on the Calls tab\'s Overall sheet (npm run calls, then npm run ui); that replay applies today\'s F&O list to past dates.',
   }),
 

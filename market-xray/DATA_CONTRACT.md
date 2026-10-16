@@ -65,7 +65,7 @@ Connection status is `not_connected`, `synthetic` or `observed`. A candidate pro
 | Sector context | `SectorSnapshot`, `SectorTransition` | `sector-membership`, `daily-bars` | Any change to a stock's eligibility or rank. |
 | Past comparisons | `DailyBarSeries`, `PriceVolumeEvent`, `ComparisonDefinition`, `HistoricalMatchSet`, `EventOutcome` | `daily-bars` | A forecast, a probability, or profitability after costs. |
 | Coverage line | `ScanSnapshot` | `instrument-master`, `intraday-bars`, `depth` | Anything about instruments that were not evaluated. |
-| Paper call results | `ScanSnapshot`, `DailyBarSeries` | `daily-bars` | Real fills, slippage or a trading edge: results are paper entries and exits at auction prices from the equity bars, costs are unverified estimates (`costs-in-1`), and a replay applies today's F&O list to past dates. |
+| Paper call results | `ScanSnapshot`, `DailyBarSeries` | `daily-bars`, `intraday-bars` | Real fills, slippage or a trading edge: entries are the open of each call's 09:30 one-minute candle from Kite and exits the closes of the equity bars, amounts by volume band are a presentation choice, costs are unverified estimates (`costs-in-1`), and the replay entered at the next open and applies today's F&O list to past dates. |
 
 ## Provisional disclosure mapping
 

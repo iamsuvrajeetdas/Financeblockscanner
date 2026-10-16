@@ -1,29 +1,33 @@
 #!/usr/bin/env node
 // npm run calls -- --store local|supabase
 //
-// The Calls tab (NEXT_SESSION.md step 10). Checks the rule set's hash chain, runs the ledger on
-// read over every seal and the current bars (src/ledger.js) with the coin arm, prints the Day by
-// day, Cumulative and Overall sheets (Overall with the replay report, when one is written), and
-// writes data/board.json for ui/board.html, served by npm run ui. Nothing is stored and no Kite
-// call is made, so the board keeps working after Kite access ends.
+// The Calls tab. Checks the rule set's hash chain and settles every seal on read (src/ledger.js), as a
+// labelled settlement over the same seals: each call buys or sells at 09:30 IST on the session after its
+// data day, however late the seal, at the open of its first one-minute candle from 09:30, with a paper
+// amount set by its sealed volume strength. The 09:30 prices are read from Kite when today's session
+// exists and kept in data/entries.json, so the board keeps working after Kite access ends. It prints one
+// view, per call day newest first with each day's and the overall totals, and writes data/board.json for
+// ui/board.html; the 3-year replay and the random picks sit in a collapsed Details block.
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import { toPrice } from '../src/price.js';
-import { dayDiff, formatDate, formatHM, formatIstInstant, istDate, parseInstant } from '../src/time.js';
+import { dayDiff, formatDate, formatHM, formatIstInstant, istDate, istInstant, parseInstant } from '../src/time.js';
 import { SEP, formatCount, formatRupees, groupIndian } from '../src/text.js';
-import { percentText } from '../src/history-text.js';
+import { halfAway, percentText } from '../src/history-text.js';
 import { barRowsFingerprint } from '../src/bars.js';
-import { buildSessionCalendar } from '../src/calendar.js';
+import { buildSessionCalendar, confirmedShortIndexes } from '../src/calendar.js';
 import { PROPOSED_COMPARISON } from '../src/comparison-definition.js';
 import { RULE_SET } from '../src/rule-sets.js';
 import { COSTS } from '../src/costs.js';
-import { addDays } from '../src/exact.js';
+import { addDays, divRoundHalfAway } from '../src/exact.js';
 import { dataDay } from '../src/scan.js';
 import { callLedger, coinDraw, summarizeLedger } from '../src/ledger.js';
 import { AdapterError } from '../adapters/errors.js';
 import { openHistoryStore } from '../adapters/storage/store.js';
 import { ensurePrivateDir, writePrivateFile } from '../adapters/kite/files.js';
+import { KITE_HIST_LIMITS, fetchEntryPrice, makePacer } from '../adapters/kite/candles.js';
+import { kiteAuth } from '../adapters/kite/daily-bars.js';
 import { loadSeries, storedUniverse } from './history.js';
 import { GENESIS_HASH, coinU, ruleSetIdentity, sealHash } from './scan.js';
 import { REPLAY_DIR, countText, overallLines } from './replay.js';
@@ -31,7 +35,14 @@ import { REPLAY_DIR, countText, overallLines } from './replay.js';
 const USAGE = 'npm run calls -- --store local|supabase';
 const AREA = 'calls';
 export const BOARD_FILE = fileURLToPath(new URL('../data/board.json', import.meta.url));
-const RESULT = Object.freeze({ correct: 'Correct', incorrect: 'Incorrect', flat: 'Flat' });
+export const ENTRIES_FILE = fileURLToPath(new URL('../data/entries.json', import.meta.url));
+const HORIZON = RULE_SET.constants['call-swing-1'].horizonSessions;
+const defaultSleep = (ms) => new Promise((done) => { setTimeout(done, ms); });
+
+/** A call's paper amount in rupees by its sealed volume strength, about ₹10,000 on average: below 2× ₹7,500, 2× to below 3× ₹10,000, 3× or more ₹12,500. */
+export function amountFor(volumeRatioHundredths) {
+  return volumeRatioHundredths >= 300 ? 12500 : volumeRatioHundredths >= 200 ? 10000 : 7500;
+}
 
 const usage = (problem) => new AdapterError({ code: 'config_invalid', area: AREA, problem, hint: `Usage: ${USAGE}` });
 
@@ -78,84 +89,146 @@ export function paiseText(paise) {
 }
 
 const price = (text) => formatRupees(toPrice(text), 2);
+const rupees = (n) => `₹${groupIndian(String(n))}`;
 const shortDate = (date) => formatDate(date).slice(0, 6);
-const auctionText = (a) => `${shortDate(a.date)} ${a.auction} ${price(a.price)}`;
 const sealTime = (ms) => `${formatHM(ms)} IST ${formatDate(istDate(ms))}`;
-const both = (pair, text) => `${text(pair.before)} → ${text(pair.after)}`;
-const sideText = (side) => (side === 'buying' ? 'Buying' : 'Selling · paper short');
+const sealedAtMs = (s) => Math.max(parseInstant(s.sealedAt), parseInstant(s.insertedAt ?? s.sealedAt));
+const isWeekday = (date) => dayDiff('1970-01-05', date) % 7 < 5;
+/** '▲ +0.58%', '▼ −0.22%' or '0.00%' for an after-cost return in ppm. */
+const moveText = (ppm) => {
+  const h = halfAway(Math.abs(ppm), 100);
+  return h === 0 ? percentText(0) : `${ppm > 0 ? '▲' : '▼'} ${percentText(ppm)}`;
+};
+/** Shares bought or sold short for an amount at a price, to one decimal. */
+const sharesText = (amount, entryPrice) => {
+  const p = toPrice(entryPrice);
+  const tenths = divRoundHalfAway(amount * 10 * 10 ** p.scale, p.minor);
+  return `${formatCount(Math.floor(tenths / 10))}.${tenths % 10}`;
+};
+const pnlOf = (amount, ppm) => divRoundHalfAway(amount * 100 * ppm, 1000000);
+const entered = (c) => c.status === 'open' || c.status === 'closed';
 
-/** One call's Day-by-day row: stock and side, entered, exited, return, P&L after costs, direction, notes. */
-function callRow(c) {
-  const notes = [];
-  if (c.entry?.movedFrom) notes.push(`entry moved from ${shortDate(c.entry.movedFrom.date)} ${c.entry.movedFrom.auction} · no valid price`);
-  if (c.exit?.movedFrom) notes.push(`exit moved from ${shortDate(c.exit.movedFrom.date)} ${c.exit.movedFrom.auction} · no valid price`);
-  if (c.adjusted) notes.push(`prices adjusted since the seal · ${shortDate(c.dataDate)} close ${price(c.adjusted.sealedClose)} then, ${price(c.adjusted.close)} now`);
-  const stock = `${c.symbol} · ${sideText(c.side)}`;
-  if (c.status === 'awaiting_entry') {
-    return [stock, c.due ? `awaiting entry · no valid price since ${shortDate(c.due.date)} ${c.due.auction}` : 'awaiting entry', '—', '—', '—', 'Awaiting entry', notes.join('; ')];
+/** The close a call exits at: the 5th full session after D, or the 5th weekday when the calendar has not reached it (no holiday assumed). */
+function exitDateOf(D, full) {
+  const after = full.filter((d) => d > D);
+  if (after.length >= HORIZON) return { date: after[HORIZON - 1], sure: true };
+  let d = after.at(-1) ?? D;
+  for (let k = after.length; k < HORIZON;) {
+    d = addDays(d, 1);
+    if (isWeekday(d)) k += 1;
   }
-  if (c.status === 'not_entered') {
-    return [stock, `not entered · ${c.reason === 'auction_before_seal' ? 'auction before seal' : 'no valid price before its horizon'}`, '—', '—', '—', 'Not entered', notes.join('; ')];
-  }
-  if (c.status === 'repeat') return [stock, `repeat of the ${shortDate(c.repeatOf)} call`, '—', '—', '—', 'Repeat', notes.join('; ')];
-  const money = [`${percentText(c.returnPpm)} → ${percentText(c.afterCostReturnPpm)}`, paiseText(c.netPaise)];
-  if (c.status === 'open') {
-    return [stock, auctionText(c.entry), `open · marked ${price(c.mark.price)} at the ${shortDate(c.mark.date)} close`, ...money, 'Open', [...notes, 'after estimated exit costs'].join('; ')];
-  }
-  const why = c.exit.reason === 'horizon' ? '5th session close' : `${c.side === 'buying' ? 'sell' : 'buy'} call`;
-  return [stock, auctionText(c.entry), `${auctionText(c.exit)} · ${why}`, ...money, RESULT[c.result], notes.join('; ')];
+  return { date: d, sure: false };
 }
 
-/** The Day by day sheet, newest first: each seal's calls with their totals, and "no seal" on a weekday without one. */
-function dayByDay(seals, ledger, calendar) {
-  const byDay = new Map(seals.map((s) => [s.dataDate, s]));
+/** One call's row: stock and side, amount and entry, shares, latest close or exit, after costs, P&L, status. */
+function callRow(c, amount, sealMs, full) {
+  const stock = `${c.symbol} · ${c.side === 'buying' ? 'Buy' : 'Sell · paper short'}`;
+  if (c.status === 'repeat') return [stock, '—', '—', '—', '—', '—', `already held from ${shortDate(c.repeatOf)}`];
+  if (c.status === 'not_entered') return [stock, '—', '—', '—', '—', '—', 'not entered · no 09:30 price before its exit day'];
+  if (c.status === 'awaiting_entry') {
+    const when = c.due ? `awaiting the ${c.due.auction} price of ${shortDate(c.due.date)}` : `enters at 09:30 on the session after ${shortDate(c.dataDate)}`;
+    return [stock, `${rupees(amount)} · ${when}`, '—', '—', '—', '—', 'awaiting entry'];
+  }
+  const [hh, mm] = c.entry.auction.split(':').map(Number);
+  const late = Number.isInteger(mm) && sealMs > istInstant(c.entry.date, hh, mm) ? ` · sealed ${formatHM(sealMs)}, after the ${c.entry.auction} entry` : '';
+  const notes = [
+    ...(c.exit?.movedFrom ? [`exit moved from the ${shortDate(c.exit.movedFrom.date)} ${c.exit.movedFrom.auction} (no valid price)`] : []),
+    ...(c.adjusted ? ['prices adjusted since the seal'] : []),
+  ];
+  const exit = exitDateOf(c.dataDate, full);
+  const status = c.status === 'closed' ? `closed ${shortDate(c.exit.date)}` : `open · exits ${shortDate(exit.date)}${exit.sure ? '' : ' if no holiday'}`;
+  return [stock, `${rupees(amount)} · ${price(c.entry.price)} at ${c.entry.auction} ${shortDate(c.entry.date)}${late}`, sharesText(amount, c.entry.price),
+    c.status === 'closed' ? `${price(c.exit.price)} · exit ${shortDate(c.exit.date)} ${c.exit.auction}`
+      : c.mark.noCloseYet ? 'no close yet' : `${price(c.mark.price)} · close ${shortDate(c.mark.date)}`,
+    moveText(c.afterCostReturnPpm), c.status === 'open' ? `${paiseText(pnlOf(amount, c.afterCostReturnPpm))} so far` : paiseText(pnlOf(amount, c.afterCostReturnPpm)),
+    [status, ...notes].join(SEP)];
+}
+
+/** Totals of entered calls: P&L in paise, amount in rupees and the amount-weighted after-cost return in ppm. */
+function totalsOf(list) {
+  const pnl = list.reduce((t, x) => t + x.pnl, 0);
+  const amount = list.reduce((t, x) => t + x.amount, 0);
+  return { pnl, amount, ppm: amount === 0 ? 0 : divRoundHalfAway(pnl * 10000, amount) };
+}
+const totalText = (t) => `${paiseText(t.pnl)}${SEP}${moveText(t.ppm)} on ${rupees(t.amount)} entered`;
+
+/**
+ * The one Calls view: per call day, newest first, each scanner call with its amount, 09:30 entry, shares, latest
+ * close or exit, after-cost move and P&L, and the day's total; a weekday without a seal reads "no seal"; then the
+ * overall total and the running total by day, and a collapsed Details block with the method, the random picks and
+ * the replay.
+ */
+function callsView(stored, ledger, summary, replay, calendar, ruleSetId) {
+  const short = confirmedShortIndexes(calendar);
+  const full = calendar.sessions.filter((_, k) => !short.has(k));
   const latest = dataDay(calendar);
+  if (stored.length === 0 || latest === null) return [{ heading: 'No seals yet' }];
   const blocks = [];
-  if (seals.length === 0 || latest === null) return [{ heading: 'No seals yet' }];
-  for (let d = latest; d >= seals[0].dataDate; d = addDays(d, -1)) {
-    if (dayDiff('1970-01-05', d) % 7 >= 5) continue;
-    const s = byDay.get(d);
+  const days = [];
+  const counts = { open: 0, closed: 0, awaiting_entry: 0, repeat: 0, not_entered: 0 };
+  const last = stored.at(-1).dataDate > latest ? stored.at(-1).dataDate : latest;
+  for (let d = last; d >= stored[0].dataDate; d = addDays(d, -1)) {
+    if (!isWeekday(d)) continue;
+    const s = stored.find((x) => x.dataDate === d);
     if (s === undefined) {
-      blocks.push({ heading: `${formatDate(d)} bars${SEP}no seal${calendar.sessions.includes(d) ? '' : `${SEP}no trading session`}` });
+      blocks.push({ heading: `${formatDate(d)}${SEP}no seal${calendar.sessions.includes(d) ? '' : `${SEP}no trading session`}` });
       continue;
     }
-    const calls = ledger.scanner.calls.filter((c) => c.dataDate === d);
-    const sum = (status) => calls.filter((c) => c.status === status).reduce((t, c) => t + c.netPaise, 0);
     const seal = JSON.parse(s.sealJson);
+    const sealed = new Map([...seal.buying, ...seal.selling].map((c) => [`${c.symbol}:${c.rank}`, c]));
+    const calls = ledger.scanner.calls.filter((c) => c.dataDate === d);
+    const money = [];
+    const rows = calls.map((c) => {
+      counts[c.status] += 1;
+      const amount = amountFor(sealed.get(`${c.symbol}:${c.rank}`).volumeRatioHundredths);
+      if (entered(c)) money.push({ pnl: pnlOf(amount, c.afterCostReturnPpm), amount });
+      return callRow(c, amount, sealedAtMs(s), full);
+    });
+    const day = totalsOf(money);
+    days.push({ date: d, ...day });
     blocks.push({
-      heading: `${formatDate(d)} bars${SEP}sealed ${sealTime(Math.max(parseInstant(s.sealedAt), parseInstant(s.insertedAt ?? s.sealedAt)))}${SEP}seal ${s.hash.slice(0, 16)}`
-        + `${SEP}buy ${seal.buying.length}${SEP}sell ${seal.selling.length}`,
-      ...(calls.length === 0 ? { lines: ['empty · no stock met every gate'] } : {
-        columns: ['Stock · side', 'Entered', 'Exited', 'Return before → after costs', 'P&L after costs', 'Direction', 'Notes'],
-        rows: calls.map(callRow),
-        lines: [`realised after costs ${paiseText(sum('closed'))}${SEP}open after estimated costs ${paiseText(sum('open'))}`],
+      heading: `${formatDate(d)} calls${SEP}sealed ${sealTime(sealedAtMs(s))}${SEP}buy ${seal.buying.length}${SEP}sell ${seal.selling.length}`,
+      ...(calls.length === 0 ? { lines: ['no stock met every gate'] } : {
+        columns: ['Stock', 'Amount · entry', 'Shares', 'Latest close or exit', 'After costs', 'P&L', 'Status'],
+        rows,
+        lines: [money.length === 0 ? 'Day total: no call has entered yet' : `Day total: ${totalText(day)}`],
       }),
     });
   }
-  return blocks;
-}
-
-/** The Cumulative sheet, newest first: each full session's book for the scanner, with the random picks' return beside it. */
-function cumulative(ledger) {
-  if (ledger.scanner.days.length === 0) return [{ heading: 'No call has entered yet' }];
-  const coin = new Map((ledger.coin?.days ?? []).map((d) => [d.date, d]));
-  return [{
-    heading: `Each session's close${SEP}₹50 lakh book per arm${SEP}money before → after costs`,
-    columns: ['Session', 'Open calls', 'Realised', 'Open P&L', 'Cumulative P&L', 'Return on the book', 'Random picks, return on the book'],
-    rows: [...ledger.scanner.days].reverse().map((d) => [formatDate(d.date), formatCount(d.open), both(d.realisedPaise, paiseText), both(d.openPaise, paiseText),
-      both(d.cumulativePaise, paiseText), both(d.returnOnBookPpm, percentText), coin.has(d.date) ? both(coin.get(d.date).returnOnBookPpm, percentText) : '—']),
-  }];
-}
-
-/** The Overall sheet: the forward record, then the replay under its label. */
-function overall(summary, replay) {
-  const blocks = [{ heading: `Forward record${SEP}sealed before outcomes`, lines: overallLines(summary) }];
-  if (replay === null) return [...blocks, { heading: 'Replay', lines: ['No replay yet: run npm run replay -- --store supabase'] }];
-  const days = replay.dataDays;
-  return [...blocks,
-    { heading: replay.label, lines: [`${days.first ?? '—'} – ${days.last ?? '—'}${SEP}${countText(days.withCalls, 'day')} with calls${SEP}computed ${sealTime(parseInstant(replay.asOf))}`] },
+  const all = totalsOf(days);
+  let running = 0;
+  const runningRows = [...days].reverse().map((x) => { running += x.pnl; return [formatDate(x.date), paiseText(x.pnl), paiseText(running)]; }).reverse();
+  const sign = all.ppm > 0 ? 'positive' : all.ppm < 0 ? 'negative' : 'flat';
+  blocks.push({
+    heading: 'Overall',
+    lines: [all.amount === 0 ? 'No call has entered yet' : `Total: ${totalText(all)}, so the overall average is ${sign}`,
+      `${countText(stored.reduce((n, x) => n + JSON.parse(x.sealJson).buying.length + JSON.parse(x.sealJson).selling.length, 0), 'call')}${SEP}${formatCount(counts.open)} open`
+        + `${SEP}${formatCount(counts.closed)} closed${SEP}${formatCount(counts.awaiting_entry)} awaiting entry${SEP}${formatCount(counts.repeat)} already held`],
+  }, { heading: 'Running total by day', columns: ['Call day', 'Day P&L', 'Running total'], rows: runningRows });
+  const replayBlocks = replay === null ? [{ heading: 'Replay', lines: ['No replay yet: run npm run replay -- --store supabase'] }] : [
+    { heading: replay.label, lines: [`${replay.dataDays.first ?? '—'} – ${replay.dataDays.last ?? '—'}${SEP}${countText(replay.dataDays.withCalls, 'day')} with calls`
+      + `${SEP}computed ${sealTime(parseInstant(replay.asOf))}${SEP}per ₹1,00,000 call, entering at the next open (not 09:30)`] },
     { heading: 'Replay · entry at the open (sealed 08:30 IST on the next session)', lines: overallLines(replay.open) },
-    { heading: 'Replay · entry at the close (a late login: sealed 10:00 IST)', lines: overallLines(replay.close) }];
+    { heading: 'Replay · entry at the close (a late login: sealed 10:00 IST)', lines: overallLines(replay.close) },
+  ];
+  blocks.push({
+    heading: 'Details: how this is computed, the random picks and the 3-year replay',
+    collapsed: true,
+    blocks: [
+      { heading: 'How this is computed', lines: [
+        'Entry: 09:30 IST on the session after the data day, at the open of the stock\'s first one-minute candle from 09:30 (Kite), however late the seal. '
+          + `This is a settlement over the same seals: rule set ${ruleSetId} stays frozen, and its own rule entered at the open or close after the seal.`,
+        'Exit: the close of the 5th session after the data day, or the 09:30 entry of an opposite call on the same stock. A stock already held opens nothing; nothing is averaged.',
+        'Amount by volume strength on the data day: below 2× the 20-session median ₹7,500, 2× to below 3× ₹10,000, 3× or more ₹12,500. '
+          + `P&L is the amount times the after-cost return of a ₹1,00,000 paper call (${COSTS.id}, rates unverified); shares are the amount over the entry price.`,
+        'In the 3-year replay, no group by rank, volume or zone age won more than chance (42-52%). Only buys at 3× volume or more did a little better '
+          + '(49.4% correct, +0.33% a call), while sells at 3× or more averaged −0.33%: the volume weights are a choice, not a proven edge.',
+      ] },
+      { heading: 'Forward record against random picks, per ₹1,00,000 call', lines: overallLines(summary) },
+      ...replayBlocks,
+    ],
+  });
+  return blocks;
 }
 
 /** The Setups tab: the latest seal's lists and why the other stocks did not qualify. */
@@ -182,13 +255,42 @@ function setups(latest) {
 }
 
 /**
- * Settle every seal on read, print the sheets and write the board.
+ * Read the missing 09:30 prices from Kite into `prices` when today's Kite session exists; a call without one waits.
+ * @returns {Promise<number>} the number of prices found
+ */
+async function readEntryPrices({ missing, prices, store, env, asOfMs, now, fetchImpl, sleep, print }) {
+  let auth;
+  try {
+    auth = kiteAuth(env, asOfMs);
+  } catch (error) {
+    if (!(error instanceof AdapterError)) throw error;
+    print(`${countText(missing.length, '09:30 price')} not read: no Kite session today (${error.code}), so those calls wait. Log in to Kite, then run npm run calls again.`);
+    return 0;
+  }
+  const states = await store.getSeriesStates({ instrumentKeys: [...new Set(missing.map((m) => `NSE:EQ:${m.symbol}:EQ`))] });
+  const pacer = makePacer({ minIntervalMs: KITE_HIST_LIMITS.minIntervalMs, now, sleep });
+  const none = [];
+  let found = 0;
+  for (const { symbol, date } of missing) {
+    const state = states.get(`NSE:EQ:${symbol}:EQ`);
+    const entry = state === undefined ? null : await fetchEntryPrice({ token: state.instrumentToken, date, auth, fetchImpl, pacer, sleep });
+    if (entry === null) { none.push(`${symbol} ${shortDate(date)}`); continue; }
+    (prices[symbol] ??= {})[date] = entry;
+    found += 1;
+  }
+  print(`09:30 prices from Kite: ${formatCount(found)} read${none.length === 0 ? '' : `${SEP}no trade from 09:30 to 09:35, so waiting: ${none.join(', ')}`}`);
+  return found;
+}
+
+/**
+ * Settle every seal on read, print the Calls view and write the board.
  * @param {{ argv?: string[], env?: Record<string, string | undefined>, print?: (line: string) => void, now?: () => number, store?: any,
- *   ruleSet?: typeof RULE_SET, boardFile?: string, replayDir?: string }} [options]
+ *   ruleSet?: typeof RULE_SET, boardFile?: string, replayDir?: string, entriesFile?: string, fetchImpl?: typeof fetch,
+ *   sleep?: (ms: number) => Promise<unknown> }} [options]
  * @returns {Promise<{ ok: boolean, board?: object, ledger?: object, file?: string }>}
  */
 export async function main({ argv = process.argv.slice(2), env = process.env, print = console.log, now = Date.now, store: injectedStore, ruleSet = RULE_SET,
-  boardFile = BOARD_FILE, replayDir = REPLAY_DIR } = {}) {
+  boardFile = BOARD_FILE, replayDir = REPLAY_DIR, entriesFile = ENTRIES_FILE, fetchImpl = globalThis.fetch, sleep = defaultSleep } = {}) {
   const args = parseCallsArgs(argv);
   const asOfMs = now();
   const asOf = new Date(asOfMs).toISOString();
@@ -205,11 +307,12 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
   }
   const calendar = buildSessionCalendar([...series.values()], { asOf, definition: PROPOSED_COMPARISON });
   const seals = stored.map((s) => ({ seal: JSON.parse(s.sealJson), hash: s.hash, insertedAt: s.insertedAt }));
-  // A call's stock may have left today's universe: its stored bars are read too, when they match their fingerprint.
-  const symbols = new Set(seals.flatMap(({ seal, hash }) => {
+  // Every call of both arms by data day; a call's stock may have left today's universe, so its stored bars are read too.
+  const calls = seals.flatMap(({ seal, hash }) => {
     const coin = coinDraw({ seal, u: (i) => coinU(hash, i) });
-    return [...seal.buying, ...seal.selling].map((c) => c.symbol).concat(coin.buying, coin.selling);
-  }));
+    return [...seal.buying, ...seal.selling].map((c) => c.symbol).concat(coin.buying, coin.selling).map((symbol) => ({ symbol, D: seal.dataDate }));
+  });
+  const symbols = new Set(calls.map((c) => c.symbol));
   for (const symbol of [...symbols].filter((s) => !rows.has(s))) {
     const { state, bars } = await store.getBars({ instrumentKey: `NSE:EQ:${symbol}:EQ`, include: 'all' });
     const sorted = [...bars].sort((a, b) => (a.sessionDate < b.sessionDate ? -1 : 1));
@@ -217,7 +320,25 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
       rows.set(symbol, sorted);
     }
   }
-  const ledger = callLedger({ asOf, seals, bars: Object.fromEntries(rows), calendar, constants: ruleSet.constants, costs: COSTS, u: coinU });
+  // The 09:30 price each call needs: on its first full session after D, or today once 09:30 has passed when D is the latest session.
+  const short = confirmedShortIndexes(calendar);
+  const full = calendar.sessions.filter((_, k) => !short.has(k));
+  const today = istDate(asOfMs);
+  const wanted = calls.map(({ symbol, D }) => {
+    const date = full.find((d) => d > D) ?? (today > D && isWeekday(today) && asOfMs >= istInstant(today, 9, 31) ? today : null);
+    return { symbol, date };
+  }).filter((w) => w.date !== null);
+  const prices = (existsSync(entriesFile) ? JSON.parse(readFileSync(entriesFile, 'utf8')).prices : null) ?? {};
+  const missing = [...new Map(wanted.filter((w) => prices[w.symbol]?.[w.date] === undefined).map((w) => [`${w.symbol}:${w.date}`, w])).values()];
+  if (missing.length > 0) {
+    const found = await readEntryPrices({ missing, prices, store, env, asOfMs, now, fetchImpl, sleep, print });
+    if (found > 0) {
+      ensurePrivateDir(dirname(entriesFile));
+      writePrivateFile(entriesFile, `${JSON.stringify({ v: 1, prices }, null, 2)}\n`);
+    }
+  }
+  const known = wanted.filter((w) => prices[w.symbol]?.[w.date] !== undefined).length;
+  const ledger = callLedger({ asOf, seals, bars: Object.fromEntries(rows), calendar, constants: ruleSet.constants, costs: COSTS, u: coinU, entryPrices: prices });
   const summary = summarizeLedger({ ledger });
   const replayFile = join(replayDir, `${ruleSetId}.json`);
   const replay = existsSync(replayFile) ? JSON.parse(readFileSync(replayFile, 'utf8')) : null;
@@ -226,16 +347,14 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
   const latest = stored.at(-1);
   const board = {
     v: 1, asOf: formatIstInstant(asOfMs), ruleSetId,
-    status: [latest === undefined ? 'no seal yet' : `latest seal: ${formatDate(latest.dataDate)} bars`, chainText, `computed ${sealTime(asOfMs)}`].join(SEP),
+    status: [latest === undefined ? 'no seal yet' : `latest seal: ${formatDate(latest.dataDate)} bars`, chainText,
+      `09:30 prices ${formatCount(known)}/${formatCount(wanted.length)}`, `computed ${sealTime(asOfMs)}`].join(SEP),
     chain: { ok: chain.ok, text: chainText },
-    notice: `Paper record${SEP}private${SEP}sealed before outcomes${SEP}never back-filled${SEP}₹1,00,000 per call${SEP}rule set ${ruleSetId}${SEP}${COSTS.id}${SEP}rates unverified`,
+    notice: `Paper record${SEP}private${SEP}sealed before outcomes${SEP}entries at 09:30 IST${SEP}₹7,500 to ₹12,500 a call by volume${SEP}rule set ${ruleSetId}`
+      + `${SEP}${COSTS.id}${SEP}rates unverified`,
     tabs: [
       { id: 'setups', title: 'Setups', sheets: [{ id: 'lists', title: 'Setups', blocks: setups(latest) }] },
-      { id: 'calls', title: 'Calls', sheets: [
-        { id: 'days', title: 'Day by day', blocks: dayByDay(stored, ledger, calendar) },
-        { id: 'cumulative', title: 'Cumulative', blocks: cumulative(ledger) },
-        { id: 'overall', title: 'Overall', blocks: overall(summary, replay) },
-      ] },
+      { id: 'calls', title: 'Calls', sheets: [{ id: 'calls', title: 'Calls', blocks: callsView(stored, ledger, summary, replay, calendar, ruleSetId) }] },
     ],
   };
   ensurePrivateDir(dirname(boardFile));
@@ -243,15 +362,14 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
 
   print(board.status);
   print(board.notice);
-  for (const sheet of board.tabs[1].sheets) {
-    print('');
-    print(sheet.title.toUpperCase());
-    for (const block of sheet.blocks) {
-      print(block.heading);
-      if (block.rows) for (const row of block.rows) print(`  ${row.filter((cell) => cell !== '' && cell !== '—').join(SEP)}`);
-      for (const line of block.lines ?? []) print(`  ${line}`);
-    }
-  }
+  const printBlock = (block, indent) => {
+    print(`${indent}${block.heading}`);
+    if (block.rows) for (const row of block.rows) print(`${indent}  ${row.filter((cell) => cell !== '' && cell !== '—').join(SEP)}`);
+    for (const line of block.lines ?? []) print(`${indent}  ${line}`);
+    for (const inner of block.blocks ?? []) printBlock(inner, `${indent}  `);
+  };
+  print('');
+  for (const block of board.tabs[1].sheets[0].blocks) printBlock(block, '');
   print('');
   print(`Wrote ${boardFile}: open http://127.0.0.1:4174/ui/board.html after npm run ui`);
   return { ok: chain.ok, board, ledger, file: boardFile };
