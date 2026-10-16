@@ -84,13 +84,14 @@ export function liveConnections(withStore) {
 
 /**
  * The history provider the server reads past comparisons through: the cached
- * ComparisonResult of the stock under the current rule, and the latest final bar date.
- * Without a store it is not connected and answers null.
+ * ComparisonResult of the stock under the current rule, the latest final bar date, and
+ * the stock's usable daily bars from a date on, for its chart. Without a store it is not
+ * connected and answers null (no bars).
  * @param {object | null} store a HistoryStore (adapters/storage/store.js) or null
  * @param {Map<string, object>} equities watched stock Instruments by symbol
  */
 export function historyProviderFor(store, equities) {
-  if (store === null) return { connected: false, forSymbol: async () => null, latestFinalBarDate: async () => null };
+  if (store === null) return { connected: false, forSymbol: async () => null, latestFinalBarDate: async () => null, barsFor: async () => [] };
   return {
     connected: true,
     async forSymbol(symbol) {
@@ -100,6 +101,12 @@ export function historyProviderFor(store, equities) {
       return cached === null ? null : cached.result;
     },
     latestFinalBarDate: () => store.latestBarSession(),
+    async barsFor(symbol, from) {
+      const stock = equities.get(symbol);
+      if (stock === undefined) return [];
+      const { bars } = await store.getBars({ instrumentKey: instrumentKey(stock), from });
+      return bars.map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }));
+    },
   };
 }
 

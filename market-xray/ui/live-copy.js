@@ -1,5 +1,6 @@
 // Interface words for the slice 4 stock lookup (ui/live.html): the notice, search,
-// feed and day lines, coverage and the record-check lines. Evidence wording (labels,
+// feed and day lines, coverage, the record-check lines, the sealed calls and the stock's
+// own seal result, the candle chart, the nav and Strategies. Evidence wording (labels,
 // evidence lines, statuses, availability) never lives here; it comes from
 // src/display.js and src/text.js through the shared section builders. Plain text only.
 export const LIVE_COPY = Object.freeze({
@@ -61,6 +62,49 @@ export const LIVE_COPY = Object.freeze({
     }),
     chartLabel: (symbol, low, high, entry, exit, buying) => `${symbol}: daily closes, zone ${low}–${high}, ${entry === null ? 'not entered' : `${buying ? 'paper buy' : 'paper short sale'} ${entry}`}, ${buying ? 'paper sell' : 'buy back'} ${exit} close`,
     note: 'How to read: each chart shows daily closes up to the data day, the shaded zone (a recent day of at least twice the usual volume; for buying it closed near its high, for selling near its low), today\'s price as a dot, and the paper BUY and SELL points the rules set. These are paper calls, not advice. The same rules replayed over three years of past bars are on the Calls tab\'s Overall sheet (npm run calls, then npm run ui); that replay applies today\'s F&O list to past dates.',
+  }),
+
+  // The stock's own result in the latest seal (seal.reasons[symbol]): the reason src/scan.js gives each side.
+  reasons: Object.freeze({
+    shortlisted: (rank) => `called, rank ${rank} on this side`,
+    outside_shortlist: (rank) => `passed every rule at rank ${rank}, but only the first five a side are called`,
+    coverage: 'not checked: its recent daily bars are incomplete',
+    stock_error: 'not checked: its daily bars failed a record check',
+    illiquid: 'not called: median traded value below ₹10 crore a session',
+    volume: 'not called: volume below 1.5 times its 20-session median',
+    no_zone: 'not called: no active zone from the last 10 sessions',
+    tick_unknown: 'not called: no tick size is saved for its zone month',
+    not_near_level: 'not called: the close is not within 2% of its zone',
+    conflicting_zones: 'not called: it has zones on both sides',
+  }),
+  qualification: Object.freeze({
+    from: (dataDate, ruleSetId) => `The latest seal, from ${dataDate} bars under rule set ${ruleSetId}:`,
+    side: Object.freeze({ buying: (words) => `Buying: ${words}`, selling: (words) => `Selling: ${words}` }),
+    notInSeal: (dataDate) => `Not among the stocks the ${dataDate} seal checked`,
+    noSeal: 'Not evaluated: no seal is loaded (start npm run live with --store)',
+  }),
+  zone: Object.freeze({
+    call: (side, low, high, baseDate, zoneDay, dataDate) => `${side} zone ${low}–${high}, set by the ${baseDate} session, ${zoneDay} sessions before ${dataDate}, as sealed`,
+    none: (dataDate) => `No zone sealed for this stock from ${dataDate} bars:`,
+  }),
+
+  // The candle chart (ui/live-chart.js, KLineChart): its toolbar, caption and credit.
+  chart: Object.freeze({
+    caption: (n, from, to) => `${n} daily candles from ${from} to ${to}, drawn above with volume, MACD, RSI, Bollinger bands and EMA`,
+    label: (symbol, n, from, to) => `${symbol} price chart: ${n} daily candles from ${from} to ${to}`,
+    toolbar: 'Chart period and drawing tools',
+    periods: Object.freeze({ day: 'D', week: 'W', month: 'M' }),
+    periodNames: Object.freeze({ day: 'Daily candles', week: 'Weekly candles', month: 'Monthly candles' }),
+    tools: Object.freeze({ segment: 'Trend line', horizontalStraightLine: 'Horizontal line', fibonacciLine: 'Fibonacci', clear: 'Clear drawings' }),
+    credit: 'Chart: KLineChart (Apache-2.0)',
+    noEngine: 'The chart engine (vendor/klinecharts.js) did not load.',
+  }),
+  nav: Object.freeze({ label: 'Pages', markets: 'Markets', screener: 'Screener', strategies: 'Strategies', paper: 'Paper trading and reports' }),
+  // The frozen rule set's constants, read-only (src/rule-sets.js).
+  strategies: Object.freeze({
+    title: 'Strategies',
+    meta: (ruleSetId, frozen) => `Rule set ${ruleSetId} · frozen ${frozen} · read-only: a change makes a new rule set`,
+    groups: Object.freeze({ 'zone-daily-1': 'How a zone is found', 'gates-daily-1': 'Which stocks are called', 'call-swing-1': 'The paper trade' }),
   }),
   buildError: (code) => `The lookup could not be built from the local server's data (${code}). Run npm test and check the npm run live terminal.`,
 });

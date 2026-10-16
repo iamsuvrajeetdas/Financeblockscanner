@@ -2,17 +2,19 @@
 // files from ui/ and src/ and three same-origin JSON endpoints plus one event stream.
 // With tailnetHost it also answers that one Tailscale name and its https origin, as
 // `tailscale serve` forwards it, so the account holder's own devices reach it privately.
-// With a callsProvider, payloads also carry the latest sealed calls, each with its Now price.
+// With a callsProvider, payloads also carry the latest sealed calls, each with its Now price,
+// and the stock's own result in that seal.
 // Requests with a foreign Host (421) or Origin (403), cross-site fetches of /api/* (403)
 // and any method but GET (405) are refused. Payloads carry observed records as JSON, the
-// feed and coverage state, and the stock's cached past comparison read through an
-// injected history provider; they never carry a key or a token. Nothing is written.
+// feed and coverage state, and the stock's cached past comparison and daily bars read through
+// an injected history provider; they never carry a key or a token. Nothing is written.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROPOSED_POLICY, parseDate, istDate, evidenceState, formatPrice } from '../../src/index.js';
 import { formatIstInstant } from '../../src/time.js';
+import { addDays } from '../../src/exact.js';
 import { isUnsafeChar } from '../../src/errors.js';
 
 /** The only address the server binds. */
@@ -27,6 +29,9 @@ export const SSE = Object.freeze({ intervalMs: 1000, retryMs: 2000, maxClients: 
 export const HISTORY_CACHE_MS = 300000;
 /** The payload format version (the `v` key). */
 export const LIVE_PAYLOAD_VERSION = 1;
+/** A stock payload carries at most this many daily bars, the latest, read from this many calendar days back. */
+export const CHART_BARS = 250;
+export const CHART_SPAN_DAYS = 400;
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TEXT_CAP = 80;
@@ -36,6 +41,7 @@ const NAME = '[a-z0-9-]+';
 const STATIC_ROUTES = Object.freeze([
   { pattern: new RegExp(`^/ui/(${NAME})[.](html|js|css|svg)$`), dir: 'ui' },
   { pattern: new RegExp(`^/ui/fonts/(${NAME})[.](ttf)$`), dir: join('ui', 'fonts') },
+  { pattern: new RegExp(`^/ui/vendor/(${NAME})[.](js)$`), dir: join('ui', 'vendor') },
   { pattern: new RegExp(`^/src/(${NAME})[.](js)$`), dir: 'src' },
 ]);
 const CONTENT_TYPES = Object.freeze({
@@ -132,11 +138,12 @@ function currentQuoteCount(store, asOf, policy) {
  * Free text is capped at 80 characters without unsafe characters; records are sent as
  * their JSON and rebuilt by the page with reviveRecord. Never holds a key or a token.
  * universe.withQuote counts stocks whose Quote is current at asOf; universe.excludedTotal
- * counts every excluded record, of which excluded lists at most 50.
+ * counts every excluded record, of which excluded lists at most 50. stock.bars holds the stock's
+ * latest CHART_BARS daily bars, oldest first, as decimal text and a volume count.
  * @param {{ store: object, feed: object, clock: { now: () => number }, symbol?: string | null, history?: object,
- *   registry: object, policy: object }} args store is a live store (createLiveStore) or the same interface
+ *   registry: object, policy: object, calls?: object | null, bars?: object[] }} args store is a live store (createLiveStore) or the same interface
  */
-export function livePayload({ store, feed, clock, symbol = null, history, registry, policy, calls = null }) {
+export function livePayload({ store, feed, clock, symbol = null, history, registry, policy, calls = null, bars = [] }) {
   const nowMs = clock.now();
   const summary = store.summary();
   const asOf = formatIstInstant(nowMs);
@@ -164,6 +171,9 @@ export function livePayload({ store, feed, clock, symbol = null, history, regist
         records: found.records.map(toJson),
         checks: found.checks.map((check) => checkJson(check, false)),
         history: history === undefined ? missingHistory(false) : toJson(history),
+        bars: bars.slice(-CHART_BARS).map((b) => ({
+          date: cleanText(b.date), open: cleanText(b.open), high: cleanText(b.high), low: cleanText(b.low), close: cleanText(b.close), volume: intOrNull(b.volume),
+        })),
       };
     }
   }
@@ -171,15 +181,18 @@ export function livePayload({ store, feed, clock, symbol = null, history, regist
 }
 
 const intOrNull = (value) => (Number.isSafeInteger(value) ? value : null);
+const reasonJson = (r) => (isObject(r) ? { reason: cleanText(r.reason), ...(r.rank === undefined ? {} : { rank: intOrNull(r.rank) }) } : null);
 
 /**
  * The latest seal's calls as plain JSON, each with its stock's last traded price from the live
- * store (null when it has none) and its recent daily bars, or null without a seal. Text is cleaned
- * like every payload string.
+ * store (null when it has none) and its recent daily bars, or null without a seal. With a symbol
+ * the seal holds a result for, `reasons` carries that one stock's result on each side. Text is
+ * cleaned like every payload string.
  * @param {object | null} seal the parsed seal JSON (jobs/scan.js)
  * @param {object} store the live store
+ * @param {string | null} [symbol] the stock the payload is about
  */
-export function callsJson(seal, store) {
+export function callsJson(seal, store, symbol = null) {
   if (!isObject(seal) || !Array.isArray(seal.buying) || !Array.isArray(seal.selling)) return null;
   const row = (side) => (call) => {
     const found = store.stock(call.symbol);
@@ -192,9 +205,11 @@ export function callsJson(seal, store) {
         .map((b) => ({ date: cleanText(b.date), high: cleanText(b.high), low: cleanText(b.low), close: cleanText(b.close) })),
     };
   };
+  const own = symbol !== null && isObject(seal.reasons) && Object.hasOwn(seal.reasons, symbol) ? seal.reasons[symbol] : null;
   return {
     dataDate: cleanText(seal.dataDate), sealedAt: cleanText(seal.sealedAt), insertedAt: cleanText(seal.insertedAt), ruleSetId: cleanText(seal.ruleSetId),
     rows: [...seal.buying.map(row('buying')), ...seal.selling.map(row('selling'))],
+    ...(isObject(own) ? { reasons: { [cleanText(symbol)]: { buying: reasonJson(own.buying), selling: reasonJson(own.selling) } } } : {}),
   };
 }
 
@@ -209,7 +224,8 @@ function withoutSecrets(text, secrets) {
  * Create the server. Nothing listens until listen().
  * @param {{ root?: string, store: object, feed?: object, clock?: { now: () => number }, registry: object,
  *   policyFor?: (nowMs: number) => object, historyProvider?: { connected: boolean, forSymbol: (symbol: string) => Promise<object | null>,
- *   latestFinalBarDate: () => Promise<string | null> } | null, callsProvider?: { latest: () => Promise<object | null> } | null,
+ *   latestFinalBarDate: () => Promise<string | null>, barsFor?: (symbol: string, from: string) => Promise<object[]> } | null,
+ *   callsProvider?: { latest: () => Promise<object | null> } | null,
  *   host?: string, port?: number, tailnetHost?: string | null, sse?: typeof SSE,
  *   setIntervalImpl?: Function, clearIntervalImpl?: Function, secrets?: string[], log?: (line: string) => void }} options
  * @returns {{ listen: () => Promise<{ port: number }>, close: () => Promise<void> }}
@@ -238,6 +254,7 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
   });
   const clients = new Set();
   const historyCache = new Map();
+  const barsCache = new Map();
   let finalCache = null;
   let callsSeal = null;
   let callsRead = null;
@@ -256,6 +273,21 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
         return missingHistory(true);
       });
     historyCache.set(symbol, { at: nowMs, promise });
+    return promise;
+  }
+
+  /** The stock's daily bars of the last CHART_SPAN_DAYS, read at most once per HISTORY_CACHE_MS; none without a store or on a failed read. */
+  function barsFor(symbol, nowMs) {
+    if (historyProvider === null || historyProvider.connected !== true || typeof historyProvider.barsFor !== 'function') return Promise.resolve([]);
+    const hit = barsCache.get(symbol);
+    if (hit !== undefined && nowMs - hit.at < HISTORY_CACHE_MS) return hit.promise;
+    const promise = Promise.resolve()
+      .then(() => historyProvider.barsFor(symbol, addDays(istDate(nowMs), -CHART_SPAN_DAYS)))
+      .then((value) => (Array.isArray(value) ? value : []), (error) => {
+        log(`kite-live: daily bars of ${cleanText(symbol)} not read (${cleanText(error && error.message) ?? 'unknown error'})`);
+        return [];
+      });
+    barsCache.set(symbol, { at: nowMs, promise });
     return promise;
   }
 
@@ -288,8 +320,10 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
 
   async function payloadText(symbol) {
     const nowMs = clock.now();
-    const [policy, history, calls] = await Promise.all([policyAt(nowMs), symbol === null ? undefined : historyFor(symbol, nowMs), latestCalls()]);
-    return withoutSecrets(JSON.stringify(livePayload({ store, feed, clock: { now: () => nowMs }, symbol, history, registry, policy, calls })), secrets);
+    const [policy, history, calls, bars] = await Promise.all([
+      policyAt(nowMs), symbol === null ? undefined : historyFor(symbol, nowMs), latestCalls(symbol), symbol === null ? [] : barsFor(symbol, nowMs),
+    ]);
+    return withoutSecrets(JSON.stringify(livePayload({ store, feed, clock: { now: () => nowMs }, symbol, history, registry, policy, calls, bars })), secrets);
   }
 
   /** Start a seal read unless one is running. A failed read keeps the last good seal. */
@@ -303,13 +337,13 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
   }
 
   /**
-   * The latest sealed calls with Now prices, or null. A payload never waits for the store: it gets the last good seal
-   * while a read runs, so a slow store never stalls the prices.
+   * The latest sealed calls with Now prices (and the symbol's own result), or null. A payload never waits for the
+   * store: it gets the last good seal while a read runs, so a slow store never stalls the prices.
    */
-  function latestCalls() {
+  function latestCalls(symbol = null) {
     if (callsProvider === null) return null;
     readCalls();
-    return callsJson(callsSeal, store);
+    return callsJson(callsSeal, store, symbol);
   }
 
   // ---------------------------------------------------------------- responses

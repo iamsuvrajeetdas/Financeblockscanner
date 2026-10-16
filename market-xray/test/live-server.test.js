@@ -9,16 +9,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { request } from 'node:http';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   SOURCE_IDS, PROPOSED_POLICY, makeInstrument, makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeSourceRegistry, unavailable, reviveRecord, formatPrice,
 } from '../src/index.js';
-import { formatIstInstant } from '../src/time.js';
+import { formatIstInstant, dayDiff } from '../src/time.js';
+import { addDays } from '../src/exact.js';
 import { FIXTURE_HISTORY } from '../src/history-fixtures.js';
 import { HISTORY_RULE_VERSION } from '../src/comparison-definition.js';
 import {
-  LIVE_HOST, LIVE_PORT, SSE, HISTORY_CACHE_MS, LIVE_PAYLOAD_VERSION, createLiveServer, livePayload, cleanText, missingHistory,
+  LIVE_HOST, LIVE_PORT, SSE, HISTORY_CACHE_MS, LIVE_PAYLOAD_VERSION, CHART_BARS, CHART_SPAN_DAYS, createLiveServer, livePayload, cleanText, missingHistory,
 } from '../adapters/kite/live-server.js';
 import { main, parseArgs, liveConnections, historyProviderFor, callsProviderFor } from '../adapters/kite/live.js';
 import { createLiveStore, BUILD } from '../adapters/kite/live-store.js';
@@ -760,3 +762,85 @@ test('SERVE-15 a slow or failing seal read never holds up a payload: one read ru
   });
 });
 
+
+test('SERVE-16 the vendored chart engine is served from ui/vendor/ as JavaScript, pinned to KLineChart 10.0.3; its licence texts and deeper paths are not', async () => {
+  const root = testTempDir('vendor-');
+  mkdirSync(join(root, 'ui/vendor/sub'), { recursive: true });
+  for (const name of ['klinecharts.js', 'klinecharts-LICENSE.txt', 'sub/x.js']) writeFileSync(join(root, 'ui/vendor', name), `// ${name}\n`);
+  await withServer({ root }, async (port) => {
+    const js = await get(port, '/ui/vendor/klinecharts.js');
+    assert.deepEqual([js.status, js.headers['content-type'], js.headers['x-content-type-options'], js.body], [200, 'text/javascript; charset=utf-8', 'nosniff', '// klinecharts.js\n']);
+    for (const path of ['/ui/vendor/klinecharts-LICENSE.txt', '/ui/vendor/sub/x.js', '/ui/vendor/../vendor/klinecharts.js', '/ui/vendor/Klinecharts.js', '/ui/vendor/']) {
+      assert.equal((await get(port, path)).status, 404, path);
+    }
+  });
+  await withServer({}, async (port) => {
+    const real = await get(port, '/ui/vendor/klinecharts.js');
+    assert.deepEqual([real.status, createHash('sha256').update(real.raw).digest('hex')], [200, 'c985a3b4a784ed526a1ab67d6021e385e532c80ae524a33c5a548abc38ab3818'],
+      "the repository's copy is npm's klinecharts@10.0.3 dist/umd/klinecharts.min.js");
+  });
+});
+
+/** n daily bars as the store keeps them, on consecutive weekdays up to 12 Oct 2026, closes rising by ₹1 from ₹600. */
+function storedBars(n) {
+  const dates = [];
+  for (let d = '2026-10-12'; dates.length < n; d = addDays(d, -1)) if (dayDiff('1970-01-05', d) % 7 < 5) dates.unshift(d);
+  return dates.map((date, i) => ({ date, open: `${599 + i}.50`, high: `${601 + i}`, low: `${598 + i}.05`, close: `${600 + i}`, volume: 1000 + i }));
+}
+
+test('SERVE-17 a stock payload carries its latest 250 daily bars, read once per 300 s, and its own result in the latest seal; /api/universe and /api/status carry neither', async () => {
+  assert.deepEqual([CHART_BARS, CHART_SPAN_DAYS], [250, 400]);
+  const clock = fakeClock(NOW);
+  const reads = [];
+  const bars = storedBars(260);
+  const provider = {
+    connected: true, forSymbol: async () => null, latestFinalBarDate: async () => null,
+    barsFor: async (symbol, from) => { reads.push([symbol, from]); return symbol === 'HINDALCO' ? bars : []; },
+  };
+  const seal = {
+    dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', insertedAt: '2026-10-13T03:20:16.969Z', ruleSetId: 'rs-720102371efd', bars: {},
+    buying: [{ rank: 1, symbol: 'HINDALCO', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886', volumeRatioHundredths: 320 }], selling: [],
+    reasons: { HINDALCO: { buying: { reason: 'shortlisted', rank: 1 }, selling: { reason: 'no_zone' } }, 'M&M': { buying: { reason: 'volume' }, selling: { reason: 'volume' } } },
+  };
+  await withServer({ clock, historyProvider: provider, callsProvider: { latest: async () => seal } }, async (port) => {
+    const stock = async (symbol) => JSON.parse((await get(port, `/api/stock?symbol=${encodeURIComponent(symbol)}`)).body);
+    const first = await stock('HINDALCO');
+    assert.equal(first.stock.bars.length, CHART_BARS, 'the latest 250 of 260');
+    assert.deepEqual([first.stock.bars[0], first.stock.bars.at(-1)], [bars[10], bars[259]]);
+    assert.deepEqual(reads, [['HINDALCO', addDays(DATE, -CHART_SPAN_DAYS)]], 'from 400 calendar days before the IST date');
+    assert.deepEqual(first.calls.reasons, { HINDALCO: { buying: { reason: 'shortlisted', rank: 1 }, selling: { reason: 'no_zone' } } }, 'this stock\'s result only');
+    // The fake store's book has no session phase, which the page refuses; the bars are what this reads back.
+    const page = readLivePayload({ ...first, stock: { ...first.stock, records: first.stock.records.filter((r) => r.kind === 'Quote') } });
+    assert.deepEqual(page.stock.bars.at(-1), { date: '2026-10-12', open: { minor: 85850, scale: 2 }, high: { minor: 860, scale: 0 }, low: { minor: 85705, scale: 2 }, close: { minor: 859, scale: 0 }, volume: 1259 });
+    assert.equal(buildLiveView(page).stock.chart.candles.bars.length, CHART_BARS);
+    assert.deepEqual((await stock('M&M')).calls.reasons, { 'M&M': { buying: { reason: 'volume' }, selling: { reason: 'volume' } } });
+    for (let n = 0; n < 3; n += 1) {
+      clock.advance(60000);
+      await stock('HINDALCO');
+    }
+    assert.equal(reads.filter(([s]) => s === 'HINDALCO').length, 1, 'one read per symbol within 300 s');
+    clock.advance(HISTORY_CACHE_MS - 180000);
+    await stock('HINDALCO');
+    assert.equal(reads.filter(([s]) => s === 'HINDALCO').length, 2, 'read again after 300 s');
+    const universe = JSON.parse((await get(port, '/api/universe')).body);
+    const status = JSON.parse((await get(port, '/api/status')).body);
+    assert.deepEqual([universe.calls.reasons, status.calls.reasons, status.stock], [undefined, undefined, null]);
+    assert.equal(reads.length, 3, 'neither reads bars');
+  });
+
+  const logged = [];
+  const broken = { ...provider, barsFor: async () => { throw new Error('store offline'); } };
+  await withServer({ historyProvider: broken, log: (line) => logged.push(line) }, async (port) => {
+    assert.deepEqual(JSON.parse((await get(port, '/api/stock?symbol=HINDALCO')).body).stock.bars, []);
+  });
+  assert.deepEqual(logged, ['kite-live: daily bars of HINDALCO not read (store offline)']);
+  await withServer({}, async (port) => assert.deepEqual(JSON.parse((await get(port, '/api/stock?symbol=HINDALCO')).body).stock.bars, [], 'no store, no bars'));
+
+  const queries = [];
+  const fakeStore = { getBars: async (q) => { queries.push(q); return { state: {}, bars: [{ sessionDate: '2026-10-12', open: '880', high: '890', low: '879', close: '886', volume: 5, closeCheck: 'matches' }] }; } };
+  const wired = historyProviderFor(fakeStore, new Map([['HINDALCO', STOCK]]));
+  assert.deepEqual(await wired.barsFor('HINDALCO', '2025-09-08'), [{ date: '2026-10-12', open: '880', high: '890', low: '879', close: '886', volume: 5 }]);
+  assert.deepEqual(await wired.barsFor('NOPE', '2025-09-08'), []);
+  assert.deepEqual(queries, [{ instrumentKey: 'NSE:EQ:HINDALCO:EQ', from: '2025-09-08' }], 'usable bars of the watched stock only');
+  assert.deepEqual(await historyProviderFor(null, new Map()).barsFor('HINDALCO', '2025-09-08'), []);
+});

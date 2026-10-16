@@ -2,13 +2,15 @@
 // live server, and for the chosen stock follows the server's event stream, rebuilding
 // and re-rendering the view from each payload. Same-origin requests only; no fixtures,
 // no timers and no clock: the server's payload carries the time shown.
-import { buildLiveView, buildUniverseView, readLivePayload, normalizeSymbol } from './live-model.js';
-import { renderLive, renderUniverse, renderHeader, renderMessage, renderServerLost, renderServerRetrying, renderCalls } from './live-render.js';
+import { buildLiveView, buildUniverseView, buildStrategiesView, readLivePayload, normalizeSymbol } from './live-model.js';
+import { renderLive, renderUniverse, renderHeader, renderMessage, renderServerLost, renderServerRetrying, renderCalls, renderStrategies } from './live-render.js';
+import { renderChart } from './live-chart.js';
 import { LIVE_COPY } from './live-copy.js';
 
 const doc = document;
 // Every import above evaluated; ui/live-boot.js checks this flag.
 doc.documentElement.dataset.boot = 'started';
+renderStrategies(doc, buildStrategiesView());
 
 const UNIVERSE_URL = '/api/universe';
 const EVENTS_URL = '/api/events?symbol=';
@@ -62,6 +64,7 @@ function follow(symbol) {
       const view = buildLiveView(readLivePayload(JSON.parse(event.data)));
       renderLive(doc, view);
       renderCalls(doc, view.calls);
+      renderChart(doc, view.stock === null ? null : view.stock.chart.candles);
       clearError();
     } catch (error) {
       showError(error);
@@ -85,6 +88,7 @@ function show() {
     closeStream();
     clearError();
     renderMessage(doc, LIVE_COPY.notWatched(symbol));
+    renderChart(doc, null);
     return;
   }
   follow(symbol);

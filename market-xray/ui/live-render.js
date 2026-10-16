@@ -167,6 +167,22 @@ export function renderCalls(doc, calls) {
   box.hidden = false;
 }
 
+/**
+ * The Strategies section: the frozen rule set's constants, a group per rule, each constant a name and its value.
+ * @param {Document} doc
+ * @param {{ title: string, meta: string, groups: { title: string, rows: string[][] }[] }} view from buildStrategiesView()
+ */
+export function renderStrategies(doc, view) {
+  const groups = view.groups.map((group) => {
+    const list = el(doc, 'dl', 'strategy-list');
+    for (const [name, value] of group.rows) list.append(el(doc, 'dt', '', name), el(doc, 'dd', '', value));
+    const node = el(doc, 'div', 'call-group');
+    node.append(el(doc, 'h3', 'call-side', group.title), list);
+    return node;
+  });
+  doc.getElementById('strategies').replaceChildren(el(doc, 'h2', 'calls-title', view.title), el(doc, 'p', 'calls-meta', view.meta), ...groups);
+}
+
 // ---------------------------------------------------------------- stock
 
 function checkNodes(doc, lines) {

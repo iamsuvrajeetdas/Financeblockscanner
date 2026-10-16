@@ -3,10 +3,11 @@
 // turns one stock into a deep-frozen object of display strings with the same section
 // builders as the slice 2 detail (./sections.js). Observed records only: no fixtures,
 // and no ranking of its own; the latest sealed calls come as plain JSON and are shown as
-// sealed. No DOM and no clock: every time shown comes from the payload.
+// sealed, and the stock's daily bars as exact prices for ./live-chart.js. No DOM and no
+// clock: every time shown comes from the payload.
 import {
   ContractError, reviveRecord, makeSourceRegistry, isKnownAsOf, parseInstant, parseDate, istDate, formatDate, formatTimeRelative,
-  unavailable, RECORD_FIELDS, toPrice,
+  unavailable, RECORD_FIELDS, toPrice, comparePrice, formatPrice,
 } from '../src/index.js';
 import { SEP, STATUS, TEXT, MISSING_LABELS, LABELS, formatCount, formatRupees, asOfText } from '../src/text.js';
 import { istInstant, dayDiff } from '../src/time.js';
@@ -29,9 +30,13 @@ export const CLOCK_SKEW_LIMIT_MS = 2000;
 export const MAX_SYMBOL_LENGTH = 40;
 /** Kite full mode reports five order-book levels a side; a deeper book is refused, never cut. */
 export const BOOK_LEVELS = 5;
+/** A stock payload carries at most this many daily bars (the live server's CHART_BARS); more are refused, never cut. */
+export const MAX_BARS = 250;
 
 const PAYLOAD_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 'universe', 'stock', 'calls']);
 const CALL_SIDES = Object.freeze(['buying', 'selling']);
+/** Every reason the frozen rule set's scan gives a stock and side (src/scan.js). */
+const SEAL_REASONS = Object.freeze(Object.keys(LIVE_COPY.reasons));
 const REQUIRED_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 'universe']);
 /** The record kinds the live server sends for a stock, one slot each. */
 const LIVE_KINDS = Object.freeze(['Quote', 'LiquiditySnapshot', 'InstrumentContext']);
@@ -235,6 +240,32 @@ function readHistory(where, value, symbol) {
   return history;
 }
 
+/**
+ * The stock's daily bars, oldest first: real dates in strictly rising order, exact positive prices with
+ * open and close inside low..high, and a volume count. Absent reads as none.
+ */
+function readBars(where, value) {
+  if (value === undefined) return Object.freeze([]);
+  const list = listAt(where, 'stock.bars', value);
+  if (list.length > MAX_BARS) throw fail(where, 'stock.bars', 'bad_enum', `more than ${MAX_BARS} daily bars`, list.length, `at most ${MAX_BARS}`, 'Send the latest bars only.');
+  let previous = '';
+  return Object.freeze(list.map((bar, i) => {
+    const f = `stock.bars[${i}]`;
+    objectAt(where, f, bar);
+    const priceAt = (key) => toPrice(textAt(where, `${f}.${key}`, bar[key]), { kind: where, field: `${f}.${key}` });
+    const out = Object.freeze({
+      date: parseDate(bar.date, { kind: where, field: `${f}.date` }), open: priceAt('open'), high: priceAt('high'), low: priceAt('low'), close: priceAt('close'),
+      volume: countAt(where, `${f}.volume`, bar.volume),
+    });
+    if (out.date <= previous) throw fail(where, `${f}.date`, 'time_order', 'daily bars are not in date order', out.date, `a date after ${previous}`);
+    if ([out.open, out.close].some((p) => comparePrice(p, out.low) < 0 || comparePrice(p, out.high) > 0)) {
+      throw fail(where, f, 'inverted_range', 'open or close lies outside low..high', `${formatPrice(out.low)}..${formatPrice(out.high)}`, 'low <= open, close <= high');
+    }
+    previous = out.date;
+    return out;
+  }));
+}
+
 function readStock(where, value) {
   if (value === undefined || value === null) return null;
   objectAt(where, 'stock', value);
@@ -245,6 +276,7 @@ function readStock(where, value) {
     records: readRecords(where, value.records, symbol),
     checks: Object.freeze(checks),
     history: readHistory(where, value.history, symbol),
+    bars: readBars(where, value.bars),
   });
 }
 
@@ -282,9 +314,19 @@ function readCalls(where, value) {
   });
   const sealedAtMs = parseInstant(value.sealedAt, { kind: where, field: 'calls.sealedAt' });
   const insertedAtMs = value.insertedAt === undefined || value.insertedAt === null ? sealedAtMs : parseInstant(value.insertedAt, { kind: where, field: 'calls.insertedAt' });
+  // The stock's own gate result on each side (seal.reasons[symbol]), sent with a stock payload only.
+  const reasonAt = (field, r) => {
+    objectAt(where, field, r);
+    return { reason: oneOfAt(where, `${field}.reason`, r.reason, SEAL_REASONS), rank: r.rank === undefined || r.rank === null ? null : countAt(where, `${field}.rank`, r.rank) };
+  };
+  const reasons = new Map(Object.entries(value.reasons === undefined ? {} : objectAt(where, 'calls.reasons', value.reasons)).map(([symbol, sides]) => {
+    const f = `calls.reasons.${textAt(where, 'calls.reasons', symbol)}`;
+    objectAt(where, f, sides);
+    return [symbol, { buying: reasonAt(`${f}.buying`, sides.buying), selling: reasonAt(`${f}.selling`, sides.selling) }];
+  }));
   return {
     dataDate: parseDate(value.dataDate, { kind: where, field: 'calls.dataDate' }), sealedAtMs: Math.max(sealedAtMs, insertedAtMs),
-    ruleSetId: textAt(where, 'calls.ruleSetId', value.ruleSetId), rows,
+    ruleSetId: textAt(where, 'calls.ruleSetId', value.ruleSetId), rows, reasons,
   };
 }
 
@@ -351,12 +393,14 @@ function chartOf(row, dataDate, entry, exitDate, asOfMs) {
   };
 }
 
+/** The seal's paper entry (null when not entered) and exit date under call-swing-1. */
+const planOf = (calls) => ({ entry: entryOf(calls.sealedAtMs), exit: weekdaysAfter(calls.dataDate, SWING.horizonSessions).at(-1) });
+
 /** The sealed-calls panel as display strings and chart geometry, one group per side in rank order, or null without calls. */
 function callsViewOf(calls, asOfMs) {
   if (calls === null) return null;
   const C = LIVE_COPY.calls;
-  const entry = entryOf(calls.sealedAtMs);
-  const exitDate = weekdaysAfter(calls.dataDate, SWING.horizonSessions).at(-1);
+  const { entry, exit: exitDate } = planOf(calls);
   const plan = (side) => {
     if (entry === null) return C.notEntered(shortDate(istDate(calls.sealedAtMs)));
     return C.plan[side](`${shortDate(entry.date)} ${entry.auction}`, shortDate(exitDate), SWING.horizonSessions, shortDate(calls.dataDate));
@@ -495,7 +539,63 @@ function withoutUnknownBook(section, ctx, env) {
   return { key: section.key, title: section.title, missing: section.status, status: null };
 }
 
-function stockView(stock, env) {
+/** The stock's own result in the latest seal, a line per side, or null without a seal or a result for it. */
+function sealLines(calls, symbol) {
+  const own = calls === null ? undefined : calls.reasons.get(symbol);
+  if (own === undefined) return null;
+  const words = (r) => (typeof LIVE_COPY.reasons[r.reason] === 'function' ? LIVE_COPY.reasons[r.reason](r.rank === null ? '' : formatCount(r.rank)) : LIVE_COPY.reasons[r.reason]);
+  return CALL_SIDES.map((side) => LIVE_COPY.qualification.side[side](words(own[side])));
+}
+
+/** Qualification: the stock's own gate result on each side in the latest seal, in plain words. */
+function qualificationOf(calls, symbol) {
+  const Q = LIVE_COPY.qualification;
+  const lines = sealLines(calls, symbol);
+  const section = { key: 'qualification', title: titleFor('qualification') };
+  if (calls === null) return { ...section, lines: [Q.noSeal] };
+  if (lines === null) return { ...section, lines: [Q.notInSeal(formatDate(calls.dataDate))] };
+  return { ...section, lines: [Q.from(formatDate(calls.dataDate), calls.ruleSetId), ...lines] };
+}
+
+/** Chart zone from the latest seal: a called stock's zone, else its own reasons; the evidence section when the seal has nothing for it. */
+function sealZoneOf(section, calls, call, symbol) {
+  if (calls === null) return section;
+  const Z = LIVE_COPY.zone;
+  if (call !== null) {
+    return { key: section.key, title: section.title, lines: [Z.call(COPY.sides[call.side], rupees(call.zoneLow), rupees(call.zoneHigh), shortDate(call.baseDate), formatCount(call.zoneDay), shortDate(calls.dataDate))] };
+  }
+  const lines = sealLines(calls, symbol);
+  return lines === null ? section : { key: section.key, title: section.title, lines: [Z.none(shortDate(calls.dataDate)), ...lines] };
+}
+
+/**
+ * Price chart: a caption, and for ./live-chart.js the daily bars as exact prices, plus a called stock's zone
+ * from its base session to the paper exit and its paper entry and exit marks; missing without bars.
+ */
+function chartOfStock(stock, calls, call) {
+  const section = { key: 'chart', title: titleFor('chart') };
+  if (stock.bars.length === 0) return { ...section, missing: `${TEXT.unavailable}${SEP}${COPY.chartReason}`, candles: null };
+  const K = LIVE_COPY.chart;
+  const C = LIVE_COPY.calls;
+  const span = [formatCount(stock.bars.length), formatDate(stock.bars[0].date), formatDate(stock.bars.at(-1).date)];
+  const plan = call === null ? null : planOf(calls);
+  const buying = call !== null && call.side === 'buying';
+  const entryText = (e) => (buying ? C.mark.buy : C.mark.short)(shortDate(e.date), e.auction);
+  return {
+    ...section,
+    lines: [K.caption(...span)],
+    candles: {
+      symbol: stock.symbol, label: K.label(stock.symbol, ...span), bars: stock.bars,
+      zone: call === null ? null : { side: call.side, low: call.zoneLow, high: call.zoneHigh, from: call.baseDate, to: plan.exit },
+      marks: call === null ? [] : [
+        ...(plan.entry === null ? [] : [{ kind: 'entry', date: plan.entry.date, text: entryText(plan.entry) }]),
+        { kind: 'exit', date: plan.exit, text: (buying ? C.mark.sell : C.mark.cover)(shortDate(plan.exit)) },
+      ],
+    },
+  };
+}
+
+function stockView(stock, env, calls) {
   const ctx = { evidence: stock.records, related: [], provenance: 'observed', primary: null };
   const checks = stock.checks.map((c) => ({ kind: c.kind, line: checkLine(c, MISSING_LABELS[c.kind]) }));
   const linesFor = (kind) => checks.filter((c) => c.kind === kind).map((c) => c.line);
@@ -503,14 +603,18 @@ function stockView(stock, env) {
   const quote = pick(ctx, 'Quote');
   const now = nowBlock(ctx, env);
   const history = historySection(stock.history, ctx, env);
+  const call = calls === null ? null : calls.rows.find((r) => r.symbol === stock.symbol) ?? null;
   return {
     symbol: stock.symbol,
     now: withChecks({ ...now, status: quote !== undefined && quote.kind === 'Quote' ? statusFor(env, ctx, quote) : now.state }, 'Quote'),
     // A failed record's check line sits under its section's "failed the record check".
-    sections: buildEvidenceSections(ctx, env).map((section) => withChecks(withoutUnknownBook(section, ctx, env), kindForSection[section.key])),
+    sections: buildEvidenceSections(ctx, env).map((section) => {
+      const shown = withChecks(withoutUnknownBook(section, ctx, env), kindForSection[section.key]);
+      return section.key === 'zones' ? sealZoneOf(shown, calls, call, stock.symbol) : shown;
+    }),
     history,
-    chart: { key: 'chart', title: titleFor('chart'), missing: `${TEXT.unavailable}${SEP}${COPY.chartReason}` },
-    qualification: { key: 'qualification', title: titleFor('qualification'), lines: [COPY.realWords.qualification] },
+    chart: chartOfStock(stock, calls, call),
+    qualification: qualificationOf(calls, stock.symbol),
     checks: [...checks.map((c) => c.line), ...(history.checks ?? [])],
   };
 }
@@ -549,11 +653,28 @@ export function buildLiveView(payload) {
     notice: LIVE_COPY.notice,
     coverage: coverageOf(payload.universe),
     message: payload.stock === null ? LIVE_COPY.pick : null,
-    stock: payload.stock === null ? null : stockView(payload.stock, env),
+    stock: payload.stock === null ? null : stockView(payload.stock, env, payload.calls),
     calls: callsViewOf(payload.calls, payload.asOfMs),
   };
   pairStaleHints(view, LIVE_COPY.staleHint(formatTimeRelative(payload.asOfMs, payload.asOfMs)));
   return deepFreeze(view);
+}
+
+/**
+ * The Strategies section: the frozen rule set's id, freeze time and constants, a group per rule, each
+ * constant as [name, value]. Read-only and from src/rule-sets.js, never from the server.
+ */
+export function buildStrategiesView() {
+  const S = LIVE_COPY.strategies;
+  const frozenMs = parseInstant(RULE_SET.frozenAt);
+  return deepFreeze({
+    title: S.title,
+    meta: S.meta(`rs-${RULE_SET.constantsHash.slice(0, 12)}`, `${formatDate(istDate(frozenMs))} ${formatTimeRelative(frozenMs, frozenMs)} ${COPY.timeZone}`),
+    groups: Object.entries(RULE_SET.constants).map(([rule, constants]) => ({
+      title: `${rule}${SEP}${S.groups[rule]}`,
+      rows: Object.entries(constants).map(([name, value]) => [name, Number.isSafeInteger(value) ? formatCount(value) : String(value)]),
+    })),
+  });
 }
 
 /**

@@ -6,9 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import {
-  readLivePayload, buildLiveView, buildUniverseView, normalizeSymbol, LIVE_PAYLOAD_VERSION, COVERAGE_LINE_CAP, CLOCK_SKEW_LIMIT_MS, BOOK_LEVELS,
+  readLivePayload, buildLiveView, buildUniverseView, buildStrategiesView, normalizeSymbol, LIVE_PAYLOAD_VERSION, COVERAGE_LINE_CAP, CLOCK_SKEW_LIMIT_MS, BOOK_LEVELS, MAX_BARS,
 } from '../ui/live-model.js';
-import { renderLive, renderUniverse, renderMessage, renderServerLost, renderServerRetrying, renderCalls } from '../ui/live-render.js';
+import { renderLive, renderUniverse, renderMessage, renderServerLost, renderServerRetrying, renderCalls, renderStrategies } from '../ui/live-render.js';
+import { candleData, aggregate, indexOfDate, sealOverlays, PERIODS } from '../ui/live-chart.js';
 import { LIVE_COPY } from '../ui/live-copy.js';
 import { historyBody } from '../ui/history-render.js';
 import { makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeChartZone, unavailable, PROPOSED_POLICY } from '../src/evidence.js';
@@ -36,7 +37,7 @@ const PENDING = !INTEGRATED && 'needs INTEGRATE shared edits';
 
 const UI = new URL('../ui/', import.meta.url);
 const read = (file) => readFileSync(new URL(file, UI), 'utf8');
-const LIVE_FILES = ['sections.js', 'live-boot.js', 'live-copy.js', 'live-main.js', 'live-model.js', 'live-render.js'];
+const LIVE_FILES = ['sections.js', 'live-boot.js', 'live-chart.js', 'live-copy.js', 'live-main.js', 'live-model.js', 'live-render.js'];
 
 const DAY = '2026-10-13';
 const T = (hms, day = DAY) => `${day}T${hms}+05:30`;
@@ -83,10 +84,10 @@ const NO_HISTORY = comparisonUnavailable({
 
 /** A payload as the live server sends it; `over` replaces top-level keys (stock: null for none). */
 function payload(options = {}) {
-  const { records = [quoteRecord(), bookRecord(), futuresRecord()], checks = [], history = NO_HISTORY, symbol = 'HINDALCO', ...over } = options;
+  const { records = [quoteRecord(), bookRecord(), futuresRecord()], checks = [], history = NO_HISTORY, symbol = 'HINDALCO', bars, ...over } = options;
   return json({
     v: 1, asOf: AS_OF, registry: { mode: 'live', connections: CONNECTIONS }, policy: { ...PROPOSED_POLICY }, feed: FEED, universe: UNIVERSE,
-    stock: { symbol, records, checks, history },
+    stock: { symbol, records, checks, history, ...(bars === undefined ? {} : { bars }) },
     ...over,
   });
 }
@@ -164,7 +165,7 @@ function domViolations(src, file) {
 const uiImport = (spec) => (spec.startsWith('./') && !spec.slice(2).includes('/') && spec.endsWith('.js'))
   || (spec.startsWith('../src/') && !spec.slice(7).includes('/') && spec.endsWith('.js'));
 
-test('UI-44 live.html has the strict CSP with same-origin connections, no inline code, one demo link and no digits before render', () => {
+test('UI-44 live.html has the strict CSP with same-origin connections, no inline code, the vendored chart before the module, the nav and demo links and no digits before render', () => {
   const html = read('live.html');
   assert.match(html, /<html lang="en-IN">/);
   const csp = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
@@ -177,7 +178,9 @@ test('UI-44 live.html has the strict CSP with same-origin connections, no inline
   assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<link'), 'the CSP comes before anything it governs');
 
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
-  assert.deepEqual(scripts.map((m) => m[1].trim()), ['src="live-boot.js" defer', 'type="module" src="live-main.js"']);
+  // The chart engine is a classic deferred script before the module, so it has run when the module starts.
+  assert.deepEqual(scripts.map((m) => m[1].trim()), ['src="live-boot.js" defer', 'src="vendor/klinecharts.js" defer', 'type="module" src="live-main.js"']);
+  assert.ok(existsSync(new URL('vendor/klinecharts.js', UI)), 'the vendored chart engine exists');
   for (const m of scripts) assert.equal(m[2].trim(), '', 'no inline script body');
   assert.doesNotMatch(html, /<style\b/i, 'no inline style element');
   assert.doesNotMatch(html, /\sstyle=/i, 'no style attributes');
@@ -189,13 +192,18 @@ test('UI-44 live.html has the strict CSP with same-origin connections, no inline
   assert.deepEqual(stylesheets, ['styles.css', 'live.css']);
   assert.match(html, /<link rel="icon" href="icon.svg" type="image\/svg\+xml">/);
   for (const href of [...html.matchAll(/\shref="([^"]+)"/g)].map((m) => m[1])) {
+    if (href.startsWith('#')) {
+      assert.match(html, new RegExp(`\\sid="${href.slice(1)}"`), `${href} is a place on this page`);
+      continue;
+    }
     assert.match(href, /^[a-z0-9-]+\.(svg|css|html)$/, `${href} is a relative local file`);
-    assert.ok(existsSync(new URL(href, UI)), `${href} exists`);
+    // board.html is the Calls tab of steps 8-11 (NEXT_SESSION.md); until they land, the one link allowed to wait for its file.
+    assert.ok(existsSync(new URL(href, UI)) || href === 'board.html', `${href} exists`);
   }
-  const anchors = [...html.matchAll(/<a\b([^>]*)>([^<]*)<\/a>/g)];
-  assert.equal(anchors.length, 1, 'one link');
-  assert.match(anchors[0][1], /\shref="index\.html"/);
-  assert.equal(anchors[0][2], LIVE_COPY.demoLink);
+  const anchors = [...html.matchAll(/<a\b([^>]*)>([^<]*)<\/a>/g)].map((m) => [m[1].match(/\shref="([^"]+)"/)[1], m[2]]);
+  assert.deepEqual(anchors, [['#markets', LIVE_COPY.nav.markets], ['#calls', LIVE_COPY.nav.screener], ['#strategies', LIVE_COPY.nav.strategies],
+    ['board.html', LIVE_COPY.nav.paper], ['index.html', LIVE_COPY.demoLink]], 'the nav (one link to the Calls tab, no second ledger page) and the demo link');
+  assert.match(html, new RegExp(`<nav class="site-nav" aria-label="${LIVE_COPY.nav.label}">`));
 
   const body = html.slice(html.indexOf('<body>'), html.indexOf('</body>'));
   assert.doesNotMatch(body.replace(/<[^>]+>/g, ' '), /[0-9₹]/, 'no digit or rupee sign before the model renders');
@@ -371,8 +379,8 @@ test('UI-47 missing kinds read their reasons: zones, reported, traded and volume
     'Traded volume · Unavailable · source not connected',
     'Volume · Unavailable · source not connected',
   ]);
-  assert.deepEqual(view.stock.chart, { key: 'chart', title: 'Price chart', missing: 'Unavailable · no bar data loaded' });
-  assert.deepEqual(view.stock.qualification, { key: 'qualification', title: 'Qualification', lines: ['Not evaluated · no qualification rules exist yet'] });
+  assert.deepEqual(view.stock.chart, { key: 'chart', title: 'Price chart', missing: 'Unavailable · no bar data loaded', candles: null });
+  assert.deepEqual(view.stock.qualification, { key: 'qualification', title: 'Qualification', lines: [LIVE_COPY.qualification.noSeal] });
   assert.equal(view.stock.history.missing, 'Unavailable · no bar for this session', 'an unavailable comparison says why');
 
   const absent = viewOf(payload({ records: [unavailable('Quote', 'no_data_for_instrument', { registry: REGISTRY }), unavailable('LiquiditySnapshot', 'no_data_for_instrument', { registry: REGISTRY })] }));
@@ -856,7 +864,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
     } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(LIVE_COPY);
-  assert.equal(out.length, 64, 'every string and both samples of every function');
+  assert.equal(out.length, 117, 'every string and both samples of every function');
   for (const s of out) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `live-copy.js "${s}" contains evidence wording "${word}"`);
     assert.doesNotMatch(s, /institutional/i, `live-copy.js "${s}"`);
@@ -918,4 +926,169 @@ test('UI-57 the sealed calls: rank order, the paper entry and exit of call-swing
   assert.equal(box.querySelectorAll('.call-now')[0].textContent, 'Now ₹886.50 · as of 11:02:08');
   renderCalls(doc, null);
   assert.deepEqual([box.hidden, box.children.length], [true, 0]);
+});
+
+// ---------------------------------------------------------------- chart, seal sections, strategies
+
+const dayBar = (date, open, high, low, close, volume = 100) => ({ date, open, high, low, close, volume });
+/** Six sessions, Mon 05 Oct to Mon 12 Oct 2026. */
+const WEEK = Object.freeze([
+  dayBar('2026-10-05', '880', '890', '870', '885', 100), dayBar('2026-10-06', '885', '895', '880', '890', 200), dayBar('2026-10-07', '890', '900.5', '885', '899', 300),
+  dayBar('2026-10-08', '899', '905', '890', '901', 400), dayBar('2026-10-09', '901', '903', '871.05', '880', 500), dayBar('2026-10-12', '880', '889', '879', '886', 600),
+]);
+/** The latest seal with HINDALCO a buying call, inserted after the open auction: entry at the 13 Oct close, exit at the 19 Oct close. */
+const SEAL_CALLS = Object.freeze({
+  dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', insertedAt: '2026-10-13T03:31:00.000Z', ruleSetId: 'rs-720102371efd',
+  rows: [{ side: 'buying', rank: 1, symbol: 'HINDALCO', zoneLow: '880.00', zoneHigh: '889.00', baseDate: '2026-10-07', zoneDay: 3, close: '886', volumeRatioHundredths: 320, now: null, bars: [] }],
+  reasons: { HINDALCO: { buying: { reason: 'shortlisted', rank: 1 }, selling: { reason: 'no_zone' } } },
+});
+
+test('UI-58 daily bars are read as exact prices in date order; the chart gets numbers at the edge, weekly and monthly candles, and the seal\'s zone and paper marks on their sessions', () => {
+  const read = readLivePayload(payload({ bars: WEEK }));
+  assert.deepEqual(read.stock.bars[2], { date: '2026-10-07', open: { minor: 890, scale: 0 }, high: { minor: 9005, scale: 1 }, low: { minor: 885, scale: 0 }, close: { minor: 899, scale: 0 }, volume: 300 });
+  assert.deepEqual(readLivePayload(payload()).stock.bars, [], 'no bars sent, none read');
+  assert.equal(MAX_BARS, 250);
+  const later = (i) => dayBar(`2026-${String(1 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`, '10', '10', '10', '10');
+  assert.equal(readLivePayload(payload({ bars: Array.from({ length: MAX_BARS }, (_, i) => later(i)) })).stock.bars.length, MAX_BARS);
+  expectField(() => readLivePayload(payload({ bars: Array.from({ length: MAX_BARS + 1 }, (_, i) => later(i)) })), 'bad_enum', 'stock.bars', 'more than 250 bars are refused, never cut');
+  expectField(() => readLivePayload(payload({ bars: [WEEK[1], WEEK[0]] })), 'time_order', 'stock.bars[1].date', 'out of date order');
+  expectField(() => readLivePayload(payload({ bars: [WEEK[0], WEEK[0]] })), 'time_order', 'stock.bars[1].date', 'one date twice');
+  expectField(() => readLivePayload(payload({ bars: [dayBar('2026-10-05', '891', '890', '870', '885')] })), 'inverted_range', 'stock.bars[0]', 'an open above the high');
+  expectField(() => readLivePayload(payload({ bars: [dayBar('2026-10-05', '880', '869', '870', '869')] })), 'inverted_range', 'stock.bars[0]', 'a low above the high');
+  expectField(() => readLivePayload(payload({ bars: [dayBar('2026-10-05', '880', '890', '870', '0')] })), 'bad_price', 'stock.bars[0].close', 'a zero close');
+  expectField(() => readLivePayload(payload({ bars: [dayBar('2026-10-05', '880', '890', '870', '885', -1)] })), 'bad_type', 'stock.bars[0].volume', 'a negative volume');
+
+  const view = viewOf(payload({ bars: WEEK }));
+  assert.deepEqual(view.stock.chart.lines, [LIVE_COPY.chart.caption('6', '05 Oct 2026', '12 Oct 2026')]);
+  assert.deepEqual([view.stock.chart.candles.symbol, view.stock.chart.candles.zone, view.stock.chart.candles.marks], ['HINDALCO', null, []], 'no seal, no zone or marks');
+  assert.equal(view.stock.chart.candles.label, 'HINDALCO price chart: 6 daily candles from 05 Oct 2026 to 12 Oct 2026');
+  const data = candleData(view.stock.chart.candles.bars);
+  assert.deepEqual(data[2], { timestamp: Date.parse('2026-10-07T00:00:00+05:30'), date: '2026-10-07', open: 890, high: 900.5, low: 885, close: 899, volume: 300 });
+
+  assert.equal(aggregate(data, 'day'), data);
+  assert.deepEqual(aggregate(data, 'week').map(({ date, timestamp, open, high, low, close, volume }) => [date, timestamp, open, high, low, close, volume]), [
+    ['2026-10-05', Date.parse('2026-10-05T00:00:00+05:30'), 880, 905, 870, 880, 1500], ['2026-10-12', Date.parse('2026-10-12T00:00:00+05:30'), 880, 889, 879, 886, 600],
+  ]);
+  assert.deepEqual(aggregate(data.slice(1), 'week')[0].date, '2026-10-06', 'a week starts at its first session');
+  assert.deepEqual(aggregate([...data, { ...data[5], date: '2026-11-02', timestamp: 1 }], 'month').map((c) => [c.date, c.open, c.high, c.low, c.close, c.volume]), [
+    ['2026-10-05', 880, 905, 870, 886, 2100], ['2026-11-02', 880, 889, 879, 886, 600],
+  ]);
+  assert.deepEqual(data.map((c) => c.volume), [100, 200, 300, 400, 500, 600], 'aggregation leaves the daily candles as they were');
+
+  const weeks = aggregate(data, 'week');
+  assert.deepEqual([indexOfDate(data, '2026-10-07', 'day'), indexOfDate(data, '2026-10-10', 'day'), indexOfDate(data, '2026-10-13', 'day'), indexOfDate(data, '2026-10-19', 'day')], [2, 5, 6, 10],
+    'a session, a Saturday (the next session), and weekdays past the last candle');
+  assert.deepEqual([indexOfDate(weeks, '2026-10-07', 'week'), indexOfDate(weeks, '2026-10-19', 'week'), indexOfDate(aggregate(data, 'month'), '2026-11-03', 'month')], [0, 2, 1]);
+
+  const called = viewOf(payload({ bars: WEEK, calls: SEAL_CALLS })).stock.chart.candles;
+  assert.deepEqual(called.zone, { side: 'buying', low: { minor: 88000, scale: 2 }, high: { minor: 88900, scale: 2 }, from: '2026-10-07', to: '2026-10-19' });
+  assert.deepEqual(sealOverlays(called, data, 'day'), [
+    { name: 'mxZone', extendData: 'buying', points: [{ dataIndex: 2, value: 889 }, { dataIndex: 10, value: 880 }] },
+    { name: 'mxMark', extendData: { kind: 'entry', text: 'BUY 13 Oct close' }, points: [{ dataIndex: 6, value: 886 }] },
+    { name: 'mxMark', extendData: { kind: 'exit', text: 'SELL 19 Oct close' }, points: [{ dataIndex: 10, value: 886 }] },
+  ], 'the zone from its base session to the exit; entry and exit on their weekdays past the data day');
+  assert.deepEqual(sealOverlays(called, aggregate(data, 'month'), 'month').slice(1), [{ name: 'mxMark', extendData: { kind: 'both', text: 'BUY 13 Oct close · SELL 19 Oct close' }, points: [{ dataIndex: 0, value: 886 }] }],
+    'two marks on one candle share one marker');
+  assert.deepEqual(sealOverlays(called, [], 'day'), []);
+  assert.deepEqual(Object.keys(PERIODS), ['day', 'week', 'month']);
+});
+
+test('UI-59 Chart zone and Qualification come from the latest seal: a called stock\'s zone, the stock\'s own reason on each side in plain words, or why the seal has none', () => {
+  const view = viewOf(payload({ calls: SEAL_CALLS }));
+  assert.deepEqual(sectionOf(view, 'zones'), { key: 'zones', title: 'Chart zone', lines: ['Buying zone ₹880.00–₹889.00, set by the 07 Oct session, 3 sessions before 12 Oct, as sealed'] });
+  assert.deepEqual(view.stock.qualification, { key: 'qualification', title: 'Qualification', lines: [
+    'The latest seal, from 12 Oct 2026 bars under rule set rs-720102371efd:', 'Buying: called, rank 1 on this side', 'Selling: not called: no active zone from the last 10 sessions',
+  ] });
+
+  const notCalled = { ...SEAL_CALLS, rows: [], reasons: { HINDALCO: { buying: { reason: 'outside_shortlist', rank: 7 }, selling: { reason: 'volume' } } } };
+  const other = viewOf(payload({ calls: notCalled }));
+  assert.deepEqual(sectionOf(other, 'zones').lines, ['No zone sealed for this stock from 12 Oct bars:',
+    'Buying: passed every rule at rank 7, but only the first five a side are called', 'Selling: not called: volume below 1.5 times its 20-session median']);
+  assert.deepEqual(other.stock.qualification.lines.slice(1), sectionOf(other, 'zones').lines.slice(1), 'the same reasons in both sections');
+  for (const reason of Object.keys(LIVE_COPY.reasons)) {
+    const lines = viewOf(payload({ calls: { ...notCalled, reasons: { HINDALCO: { buying: { reason, rank: 2 }, selling: { reason } } } } })).stock.qualification.lines;
+    assert.ok(lines[1].startsWith('Buying: ') && lines[2].startsWith('Selling: ') && !lines.join().includes('undefined'), reason);
+  }
+  assert.deepEqual(Object.keys(LIVE_COPY.reasons).sort(), ['conflicting_zones', 'coverage', 'illiquid', 'no_zone', 'not_near_level', 'outside_shortlist', 'shortlisted', 'stock_error', 'tick_unknown', 'volume'],
+    'every reason src/scan.js gives');
+
+  const elsewhere = viewOf(payload({ calls: { ...notCalled, reasons: { 'M&M': notCalled.reasons.HINDALCO } } }));
+  assert.deepEqual(elsewhere.stock.qualification.lines, ['Not among the stocks the 12 Oct 2026 seal checked']);
+  assert.equal(sectionOf(elsewhere, 'zones').missing, 'Chart zone · Unavailable · source not connected', 'without its own result, the evidence section stays');
+  expectField(() => viewOf(payload({ calls: { ...notCalled, reasons: { HINDALCO: { buying: { reason: 'hold' }, selling: { reason: 'volume' } } } } })), 'bad_enum', 'calls.reasons.HINDALCO.buying.reason');
+  expectField(() => viewOf(payload({ calls: { ...notCalled, reasons: { HINDALCO: { buying: { reason: 'shortlisted', rank: -1 }, selling: { reason: 'volume' } } } } })), 'bad_type', 'calls.reasons.HINDALCO.buying.rank');
+  expectField(() => viewOf(payload({ calls: { ...notCalled, reasons: [] } })), 'bad_type', 'calls.reasons');
+});
+
+test('UI-60 Strategies lists the frozen rule set read-only; renderChart builds one chart (IST axis, plain volume bars, MACD, RSI, BOLL and EMA on the candles), reloads only on new candles, and its toolbar switches D/W/M and draws', async () => {
+  const strategies = buildStrategiesView();
+  assert.equal(strategies.meta, 'Rule set rs-720102371efd · frozen 15 Oct 2026 00:36:00 IST · read-only: a change makes a new rule set');
+  assert.deepEqual(strategies.groups.map((g) => g.title), ['zone-daily-1 · How a zone is found', 'gates-daily-1 · Which stocks are called', 'call-swing-1 · The paper trade']);
+  assert.deepEqual(strategies.groups[1].rows.find(([name]) => name === 'minMedianTradedValueRupees'), ['minMedianTradedValueRupees', '10,00,00,000']);
+  assert.deepEqual(strategies.groups[2].rows.find(([name]) => name === 'openBasisAllowed'), ['openBasisAllowed', 'true']);
+  assertDeepFrozen(strategies);
+  const doc = new FakeLiveDocument();
+  renderStrategies(doc, strategies);
+  const box = doc.getElementById('strategies');
+  assert.equal(box.querySelector('h2').textContent, 'Strategies');
+  assert.equal(box.querySelectorAll('dt').length, 21, 'every constant: 6 zone, 6 gate and 9 paper-trade constants');
+
+  // A fresh module instance, so the one chart it keeps is this test's.
+  const { renderChart } = await import('../ui/live-chart.js?ui60');
+  const candles = viewOf(payload({ bars: WEEK, calls: SEAL_CALLS })).stock.chart.candles;
+  const panel = doc.getElementById('chart-panel');
+  renderChart(doc, candles);
+  assert.deepEqual([panel.hidden, doc.getElementById('chart-note').textContent], [false, LIVE_COPY.chart.noEngine], 'without the engine the panel says so');
+  renderChart(doc, null);
+  assert.equal(panel.hidden, true);
+
+  const calls = [];
+  const chart = new Proxy({}, { get: (_, name) => (...args) => { calls.push([name, ...args]); return null; } });
+  globalThis.klinecharts = { init: (dom, options) => { calls.push(['init', dom.id, options]); return chart; }, registerOverlay: (template) => calls.push(['registerOverlay', template.name]) };
+  try {
+    renderChart(doc, candles);
+    const loader = calls.find(([name]) => name === 'setDataLoader')[1];
+    assert.deepEqual(calls.filter(([name]) => name !== 'setDataLoader').map((c) => c.slice(0, 2)), [
+      ['init', 'price-chart'], ['registerOverlay', 'mxZone'], ['registerOverlay', 'mxMark'], ['createIndicator', { name: 'VOL', calcParams: [] }], ['createIndicator', 'MACD'], ['createIndicator', 'RSI'],
+      ['createIndicator', { name: 'BOLL', paneId: 'candle_pane' }], ['createIndicator', { name: 'EMA', paneId: 'candle_pane' }], ['setPeriod', PERIODS.day],
+      ['removeOverlay', { groupId: 'mx-drawings' }], ['setSymbol', { ticker: 'HINDALCO', pricePrecision: 2, volumePrecision: 0 }],
+    ]);
+    assert.deepEqual(calls[0][2], { locale: 'en-US', timezone: 'Asia/Kolkata', styles: 'dark' });
+    assert.deepEqual([doc.getElementById('chart-note').textContent, doc.getElementById('price-chart').getAttribute('aria-label')], [LIVE_COPY.chart.credit, candles.label]);
+
+    calls.length = 0;
+    let loaded = null;
+    loader.getBars({ type: 'init', callback: (data, more) => { loaded = [data, more]; } });
+    assert.deepEqual(loaded, [candleData(candles.bars), false]);
+    assert.deepEqual(calls.map(([name, arg]) => [name, arg.name ?? arg.groupId, arg.groupId, arg.lock]), [
+      ['removeOverlay', 'mx-seal', 'mx-seal', undefined], ['createOverlay', 'mxZone', 'mx-seal', true], ['createOverlay', 'mxMark', 'mx-seal', true], ['createOverlay', 'mxMark', 'mx-seal', true],
+    ]);
+    loader.getBars({ type: 'backward', callback: (data, more) => { loaded = [data, more]; } });
+    assert.deepEqual(loaded, [[], false], 'no older bars to load');
+
+    calls.length = 0;
+    renderChart(doc, viewOf(payload({ bars: WEEK, calls: SEAL_CALLS, asOf: T('11:02:09') })).stock.chart.candles);
+    assert.deepEqual(calls, [], 'the same candles change nothing, so drawings and zoom stay');
+    renderChart(doc, viewOf(payload({ bars: WEEK.slice(1), calls: SEAL_CALLS })).stock.chart.candles);
+    assert.deepEqual(calls, [['resetData']], 'new bars of the same stock reload it');
+
+    calls.length = 0;
+    const toolbar = doc.getElementById('chart-toolbar');
+    const buttons = toolbar.children;
+    assert.deepEqual(buttons.map((b) => [b.textContent, b.getAttribute('aria-pressed')]), [['D', 'true'], ['W', 'false'], ['M', 'false'], ['Trend line', null], ['Horizontal line', null], ['Fibonacci', null], ['Clear drawings', null]]);
+    toolbar.dispatch('click', { target: buttons[1] });
+    toolbar.dispatch('click', { target: buttons[1] });
+    toolbar.dispatch('click', { target: buttons[3] });
+    toolbar.dispatch('click', { target: buttons[6] });
+    assert.deepEqual(calls, [['setPeriod', PERIODS.week], ['createOverlay', { name: 'segment', groupId: 'mx-drawings' }], ['removeOverlay', { groupId: 'mx-drawings' }]]);
+    assert.deepEqual(buttons.slice(0, 3).map((b) => b.getAttribute('aria-pressed')), ['false', 'true', 'false']);
+
+    calls.length = 0;
+    renderChart(doc, null);
+    renderChart(doc, viewOf(payload({ symbol: 'TATASTEEL', records: [], history: null, bars: WEEK })).stock.chart.candles);
+    assert.deepEqual(calls.map((c) => c.slice(0, 2)), [['resize'], ['removeOverlay', { groupId: 'mx-drawings' }], ['setSymbol', { ticker: 'TATASTEEL', pricePrecision: 2, volumePrecision: 0 }]],
+      'a shown-again panel resizes; a new stock drops the old drawings');
+  } finally {
+    delete globalThis.klinecharts;
+  }
 });
