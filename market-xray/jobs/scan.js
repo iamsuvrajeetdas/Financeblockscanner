@@ -142,8 +142,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
   const store = injectedStore ?? await openHistoryStore({ kind: args.store, env, now, warn: print });
   await store.ready();
 
-  // D, and the universe of D: when the latest snapshot is newer than D, load D's own.
-  let day = await loadDay(store, istDate(asOfMs), asOfMs, asOf);
+  // D, and the universe of D: start from the latest stored bar's day, so a run after the 09:00 refresh loads the series
+  // once; when that snapshot is still newer than D (a short session), load D's own.
+  let day = await loadDay(store, (await store.latestBarSession()) ?? istDate(asOfMs), asOfMs, asOf);
   if (day.D !== null && day.universe.date > day.D) day = await loadDay(store, day.D, asOfMs, asOf);
   const D = day.D;
   if (D === null) {
@@ -176,7 +177,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
     return { ok: false, sealed: false };
   }
   const prevHash = prev === null ? GENESIS_HASH : prev.hash;
-  const seal = { dataDate: D, sealedAt: asOf, ruleSetId, constantsHash, universeDate: day.universe.date, coverage: result.coverage,
+  // The write time, not the start: loading the series takes minutes, and the ledger's entry auction depends on it.
+  const sealedAt = new Date(now()).toISOString();
+  const seal = { dataDate: D, sealedAt, ruleSetId, constantsHash, universeDate: day.universe.date, coverage: result.coverage,
     buying: result.buying, selling: result.selling, reasons: result.reasons, prevHash };
   if (args.dryRun) {
     printSeal(print, seal, `dry run, nothing written${unfrozen === null ? '' : `${SEP}rule set ${unfrozen}`}`);
@@ -185,7 +188,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
   const sealJson = canonicalJson(seal);
   const hash = sealHash(sealJson, prevHash);
   try {
-    await store.putSeal({ ruleSetId, dataDate: D, sealJson, hash, prevHash, sealedAt: asOf });
+    await store.putSeal({ ruleSetId, dataDate: D, sealJson, hash, prevHash, sealedAt });
   } catch (error) {
     // Sealed meanwhile, by another run or by a retried write of this one: print what is stored.
     const existing = isAdapterError(error, 'already_sealed') ? (await store.getSeals({ ruleSetId })).find((s) => s.dataDate === D) : undefined;

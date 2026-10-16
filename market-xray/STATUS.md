@@ -16,7 +16,7 @@ The launch plan is `../NEXT_SESSION.md` (SPEC.md §9 and §17, rules SCAN and SE
 - canonical JSON, with seals hashed into one chain per rule set;
 - migration `002_scan_calls.sql` (`call_seals`, write-once) with `902_drop_scan_calls.sql`, and `putSeal`/`getSeals` in both stores;
 - `npm run scan -- --store local|supabase [--dry-run]`;
-- the morning chain: bars and the scan from 08:02 IST, then the lists, the universe and history from 09:00.
+- the morning chain: bars, the scan and `npm run calls` (the board) from 08:02 IST, then the lists, the universe and history from 09:00.
 
 On real data, 15 Oct 2026:
 - Migration 002 is applied to Supabase; `storage:check` passes with RLS on 8/8 tables.

@@ -106,8 +106,8 @@ export function historyProviderFor(store, equities) {
 /**
  * The latest seal of the frozen rule set, parsed, with its insert time and each call's daily bars of
  * the 45 days up to D, read from the store at most once per ttlMs (a seal is written once a day). A
- * failed read keeps the last good seal for ttlMs too, so a store outage stalls the prices at most once
- * a minute. Null without a store or before the freeze.
+ * failed read keeps the last good seal for ttlMs too, so a store outage costs at most one read a minute
+ * (the server never waits for one). Null without a store or before the freeze.
  */
 export function callsProviderFor(store, { ruleSet = RULE_SET, ttlMs = 60000, now = () => Date.now() } = {}) {
   if (store === null || ruleSet.constantsHash === null) return null;

@@ -18,7 +18,7 @@ import { writeEnvValues } from '../adapters/secrets/env-file.js';
 import { makeUniverseRow, makeCachedResult } from '../adapters/storage/rows.js';
 import { makeFakePostgrest, FAKE_SECRET } from './_support/fake-postgrest.js';
 import {
-  runContract, lockContract, crashContract, makeClock, barsFor, stateFor, weekdays, universeInput, resultInput, logInput, runInput, rejectsCode,
+  runContract, lockContract, crashContract, makeClock, sealInput, barsFor, stateFor, weekdays, universeInput, resultInput, logInput, runInput, rejectsCode,
   RUN_1, RUN_2,
 } from './_support/store-contract.js';
 
@@ -256,6 +256,19 @@ test('STORE-12 local store: folders 700 and files 600, a crash before rename kee
   mkdirSync(join(root, 'kite'));
   assert.throws(() => makeLocalStore({ dir: root }), (e) => e.code === 'config_invalid');
   assert.deepEqual(makeUniverseRow(universeInput('2026-10-09')).document.members.length, 2);
+});
+
+test('STORE-20 local store: a seal another run writes between the check and the write is kept, and this write is already_sealed', async () => {
+  const clock = makeClock();
+  const { store, dir, faults } = await localMaker()({ clock });
+  const theirs = sealInput('2026-10-12', '0'.repeat(64), 'a');
+  // The other run's store writes synchronously, so its seal lands between this store's check and its write.
+  const other = makeLocalStore({ dir, now: clock.now });
+  faults.beforeRename = (rel) => { if (rel.startsWith('seals/')) other.putSeal(theirs); };
+  await rejectsCode(store.putSeal(sealInput('2026-10-12', '0'.repeat(64), 'b')), 'already_sealed', 'the overlapping run won');
+  delete faults.beforeRename;
+  assert.deepEqual((await store.getSeals({ ruleSetId: 'rs-0123456789ab' })).map((s) => s.hash), [theirs.hash], 'its seal is not overwritten');
+  assert.ok(!readdirSync(join(dir, 'seals')).some((n) => n.includes('.tmp-')), 'the temporary file was removed');
 });
 
 test('STORE-13 purge: without --yes nothing is deleted; with --yes every DELETE carries a filter, the local folder empties and data/kite is untouched; a live lease refuses', async () => {

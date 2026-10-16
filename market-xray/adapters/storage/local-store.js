@@ -10,7 +10,7 @@
 // A folder without VERSION is not a store: it counts as empty and purgeAll leaves
 // it alone. purgeAll deletes only the names above (and their crash leftovers).
 import { randomBytes, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ContractError } from '../../src/errors.js';
@@ -91,7 +91,8 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
     }
   }
 
-  function writeText(rel, text) {
+  /** Write a file through a temporary one. With exclusive, an existing file is never replaced: EEXIST is thrown. */
+  function writeText(rel, text, { exclusive = false } = {}) {
     const relDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
     ensureDir(relDir);
     const file = abs(rel);
@@ -99,14 +100,17 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
     try {
       writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 });
       faults?.beforeRename?.(rel);
-      renameSync(tmp, file);
+      if (exclusive) {
+        linkSync(tmp, file);
+        rmSync(tmp, { force: true });
+      } else renameSync(tmp, file);
     } catch (error) {
       rmSync(tmp, { force: true });
       throw error;
     }
   }
 
-  const writeJson = (rel, value) => writeText(rel, `${JSON.stringify(value, null, 1)}\n`);
+  const writeJson = (rel, value, options) => writeText(rel, `${JSON.stringify(value, null, 1)}\n`, options);
 
   function readJson(rel, fallback) {
     const file = abs(rel);
@@ -465,7 +469,13 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
     ensureVersion();
     // The same two keys as call_seals: (rule set, data day) and (rule set, previous hash).
     if (readSeals(row.rule_set_id).some((s) => s.dataDate === row.data_date || s.prevHash === row.prev_hash)) throw alreadySealed(row.rule_set_id, row.data_date);
-    writeJson(`seals/${row.rule_set_id}_${row.data_date}.json`, { ...row, inserted_at: new Date(now()).toISOString() });
+    try {
+      // Exclusive, so an overlapping run that sealed the day after the check above is never overwritten.
+      writeJson(`seals/${row.rule_set_id}_${row.data_date}.json`, { ...row, inserted_at: new Date(now()).toISOString() }, { exclusive: true });
+    } catch (error) {
+      if (error.code === 'EEXIST') throw alreadySealed(row.rule_set_id, row.data_date);
+      throw error;
+    }
     return { written: 1 };
   }
 

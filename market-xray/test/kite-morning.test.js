@@ -96,11 +96,12 @@ test('KITE-49 the reminder texts name the deadline the helper really waits for',
   assert.equal(MESSAGES.timeout('12:10'), 'Kite login was not completed by 12:10 IST. Run npm run kite:login when you are at the Mac.');
 });
 
-test('KITE-50 the morning refresh runs bars and the scan from 08:02 IST, then the lists, the universe and history from 09:00, with the store from the command file', () => {
+test('KITE-50 the morning refresh runs bars, the scan and the Calls tab from 08:02 IST, then the lists, the universe and history from 09:00, with the store from the command file', () => {
   const hm = (t) => `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
   assert.deepEqual(REFRESH_STEPS.map((s) => [s.name, hm(s.at), s.args.join(' ')]), [
     ['bars', '08:02', 'adapters/kite/daily-bars.js'],
     ['scan', '08:02', 'jobs/scan.js'],
+    ['calls', '08:02', 'jobs/calls.js'],
     ['instruments', '09:00', 'adapters/kite/instruments.js'],
     ['universe', '09:00', 'adapters/kite/build-universe.js'],
     ['history', '09:00', 'jobs/history.js --universe'],

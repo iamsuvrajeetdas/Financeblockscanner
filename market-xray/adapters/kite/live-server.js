@@ -239,6 +239,8 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
   const clients = new Set();
   const historyCache = new Map();
   let finalCache = null;
+  let callsSeal = null;
+  let callsRead = null;
   let boundPort = null;
 
   // ---------------------------------------------------------------- history and policy
@@ -290,15 +292,24 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
     return withoutSecrets(JSON.stringify(livePayload({ store, feed, clock: { now: () => nowMs }, symbol, history, registry, policy, calls })), secrets);
   }
 
-  /** The latest sealed calls with Now prices, or null; a store failure only leaves them out. */
-  async function latestCalls() {
+  /** Start a seal read unless one is running. A failed read keeps the last good seal. */
+  function readCalls() {
+    callsRead ??= Promise.resolve()
+      .then(() => callsProvider.latest())
+      .then((seal) => { callsSeal = seal; }, (error) => {
+        log(`kite-live: sealed calls not loaded (${cleanText(error && error.message) ?? 'unknown error'})`);
+      })
+      .finally(() => { callsRead = null; });
+  }
+
+  /**
+   * The latest sealed calls with Now prices, or null. A payload never waits for the store: it gets the last good seal
+   * while a read runs, so a slow store never stalls the prices.
+   */
+  function latestCalls() {
     if (callsProvider === null) return null;
-    try {
-      return callsJson(await callsProvider.latest(), store);
-    } catch (error) {
-      log(`kite-live: sealed calls not loaded (${cleanText(error && error.message) ?? 'unknown error'})`);
-      return null;
-    }
+    readCalls();
+    return callsJson(callsSeal, store);
   }
 
   // ---------------------------------------------------------------- responses
@@ -386,7 +397,7 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
     }
     if (path === '/api/universe') {
       const nowMs = clock.now();
-      const calls = await latestCalls();
+      const calls = latestCalls();
       return sendJson(res, 200, {
         v: LIVE_PAYLOAD_VERSION, asOf: formatIstInstant(nowMs), date: store.summary().date,
         symbols: store.symbols().map(cleanText).filter((s) => s !== null), feed: feedJson(feed, nowMs, store.dayStatus()),
@@ -412,6 +423,8 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
       server.listen(port, LIVE_HOST, () => {
         server.off('error', reject);
         boundPort = server.address().port;
+        // The first seal read starts now, so it is usually done before the page asks.
+        if (callsProvider !== null) readCalls();
         resolve({ port: boundPort });
       });
     });

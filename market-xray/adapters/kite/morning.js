@@ -5,8 +5,8 @@
 // shows a Mac notification and sends an iMessage to the user's own phone. Only a
 // successful login or the deadline ends the wait; a stray or failed request to the helper
 // is logged and the helper keeps listening. After the user logs in on this Mac, it saves
-// the session and runs the morning refresh (REFRESH_STEPS): from 08:02 IST the daily bars
-// and the scan, then from 09:00 IST (the earliest a list without Last-Modified can be
+// the session and runs the morning refresh (REFRESH_STEPS): from 08:02 IST the daily bars,
+// the scan and the Calls tab (npm run calls), then from 09:00 IST (the earliest a list without Last-Modified can be
 // dated, MASTER.md) the instrument lists, the universe and history. The store comes from
 // MX_STORE, which the installed kite-morning.command sets. The login itself is always
 // done by the user; this script never sees a password or TOTP, and never prints the API
@@ -40,6 +40,7 @@ export const BARS_READY_IST = Object.freeze({ hour: 8, minute: 2 });
 export const REFRESH_STEPS = Object.freeze([
   { name: 'bars', at: BARS_READY_IST, args: ['adapters/kite/daily-bars.js'] },
   { name: 'scan', at: BARS_READY_IST, args: ['jobs/scan.js'] },
+  { name: 'calls', at: BARS_READY_IST, args: ['jobs/calls.js'] },
   { name: 'instruments', at: FALLBACK_READY_IST, args: ['adapters/kite/instruments.js'] },
   { name: 'universe', at: FALLBACK_READY_IST, args: ['adapters/kite/build-universe.js'] },
   { name: 'history', at: FALLBACK_READY_IST, args: ['jobs/history.js', '--universe'] },

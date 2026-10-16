@@ -741,3 +741,22 @@ test('SERVE-14 with a calls provider, /api/universe and every stock payload carr
   assert.equal(callsProviderFor(sealsStore, { ruleSet: { constantsHash: null } }), null, 'nothing before the freeze');
 });
 
+test('SERVE-15 a slow or failing seal read never holds up a payload: one read runs at a time, and the last good seal is served meanwhile', async () => {
+  const sealOf = (symbol) => ({ dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', ruleSetId: 'rs-720102371efd', buying: [{ rank: 1, symbol }], selling: [] });
+  const reads = [];
+  const latest = () => new Promise((resolve, reject) => { reads.push({ resolve, reject }); });
+  await withServer({ callsProvider: { latest } }, async (port) => {
+    const shown = async (path = '/api/stock?symbol=HINDALCO') => (JSON.parse((await get(port, path)).body).calls?.rows ?? []).map((r) => r.symbol);
+    assert.equal(reads.length, 1, 'the first read starts when the server listens');
+    assert.deepEqual(await shown('/api/universe'), [], 'no seal yet, and the first read is not waited for');
+    reads[0].resolve(sealOf('HINDALCO'));
+    assert.deepEqual(await shown(), ['HINDALCO']);
+    assert.deepEqual(await shown(), ['HINDALCO'], 'served while the next read hangs');
+    assert.equal(reads.length, 2, 'one read at a time');
+    reads[1].reject(new Error('store down'));
+    assert.deepEqual(await shown('/api/universe'), ['HINDALCO'], 'a failed read keeps the last good seal');
+    reads[2].resolve(sealOf('M&M'));
+    assert.deepEqual(await shown(), ['M&M']);
+  });
+});
+

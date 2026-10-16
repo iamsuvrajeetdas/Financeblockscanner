@@ -25,7 +25,7 @@ Each needs the Kite login of the day (`npm run kite:login`, valid until 06:00 IS
 | `npm run kite:login`, `kite:check` | Log in to Kite yourself in the browser; check the session and market-data access. |
 | `npm run kite:instruments` | Save today's NSE and NFO instrument lists by validity date, with a sidecar (MASTER.md). |
 | `npm run kite:universe` | Seal the day's F&O-stock universe into `data/universe/` (MASTER.md). |
-| `npm run kite:morning` | The morning job: opens the Kite login with a Mac notification and an iMessage, waits for your login until 11:00 IST, then runs bars:fetch and the scan from 08:02 IST, and the lists, the universe and history from 09:00 IST, with the store from `MX_STORE`. `node adapters/kite/morning.js --setup` saves the iMessage address; `--install` and `--uninstall` add or remove the 07:45 IST weekday launchd job. |
+| `npm run kite:morning` | The morning job: opens the Kite login with a Mac notification and an iMessage, waits for your login until 11:00 IST, then runs bars:fetch, the scan and `npm run calls` (the Calls tab) from 08:02 IST, and the lists, the universe and history from 09:00 IST, with the store from `MX_STORE`. `node adapters/kite/morning.js --setup` saves the iMessage address; `--install` and `--uninstall` add or remove the 07:45 IST weekday launchd job. |
 | `npm run storage:ack` | Acknowledge the Kite storage caveat once, in a terminal, and record the Supabase region (STORAGE.md). |
 | `npm run storage:check -- --store local\|supabase` | Read-only health and security check of a store. |
 | `npm run storage:purge -- --store local\|supabase\|both` | List row counts; with `--yes`, delete every stored row. |
@@ -39,8 +39,8 @@ Each needs the Kite login of the day (`npm run kite:login`, valid until 06:00 IS
 
 ## Daily routine
 
-1. **By 08:45 IST:** log in to Kite on the page the 07:45 morning job opens. From 08:02 it fetches yesterday's final bars and seals the day's calls (a seal before 09:00 IST enters at the open); from 09:00 it refreshes the lists, the universe and history.
-2. **After the morning job:** run `npm run calls -- --store supabase`, then `npm run ui`, and open `http://127.0.0.1:4174/ui/board.html`. Setups is the latest seal; Calls has the Day by day, Cumulative and Overall sheets. A call shows "awaiting entry" until its entry bar is final (08:00 IST the next day).
+1. **By 08:45 IST:** log in to Kite on the page the 07:45 morning job opens. From 08:02 it fetches yesterday's final bars, seals the day's calls (a seal before 09:00 IST enters at the open) and refreshes `data/board.json`; from 09:00 it refreshes the lists, the universe and history.
+2. **After the morning job:** run `npm run ui` and open `http://127.0.0.1:4174/ui/board.html`. Setups is the latest seal; Calls has the Day by day, Cumulative and Overall sheets. A call shows "awaiting entry" until its entry bar is final (08:00 IST the next day).
 3. **In market hours:** `npm run live -- --store supabase` lists the sealed calls with live prices at `http://127.0.0.1:4175/ui/live.html`.
 4. **If the login was missed:** run `npm run kite:login`, then `MX_STORE=supabase npm run kite:morning` before 15:15 IST, so the calls enter at the close. A seal after 15:15 is never entered.
 5. **For the Kite renewal decision (about 5 Nov):** `npm run replay -- --store supabase` (about 3 minutes), then `npm run calls -- --store supabase` to put it on the Overall sheet.

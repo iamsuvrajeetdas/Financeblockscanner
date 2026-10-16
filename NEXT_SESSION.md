@@ -1,20 +1,19 @@
-# Next session: start here (updated 15 Oct 2026, 22:54 IST)
+# Next session: start here (updated 16 Oct 2026, 12:50 IST)
 
 ## Prompt to paste into the next session
 
 Start the session in `~/code/Financeblockscanner`, never in `~/Documents/New project`: it is iCloud-managed and hangs on git, tests and some file reads.
 
 ```text
-Market X-Ray launch steps 0-11 are built and pushed (repo iamsuvrajeetdas/Financeblockscanner, branch call-ledger-launch): the scan seals calls every weekday, npm run calls settles them on read for the Calls tab (ui/board.html), and npm run replay has written the renewal evidence. Use ponytail mode: the smallest change that fully works.
+Market X-Ray launch steps 0-11 are built and pushed (repo iamsuvrajeetdas/Financeblockscanner, branch call-ledger-launch), and on 16 Oct npm run calls joined the morning chain and review findings 1, 4, 5 and 6 were fixed (committed, check whether pushed): the scan seals calls every weekday, the morning chain refreshes the Calls tab (ui/board.html), and npm run replay has written the renewal evidence. Use ponytail mode: the smallest change that fully works.
 
 Work only in ~/code/Financeblockscanner on branch call-ledger-launch. Never run git, npm test or file reads in ~/Documents/New project. Don't switch branches in the clone: the 07:45 launchd morning job runs from its working tree and seals every weekday. The chart dashboard is another session's work in ~/code/Financeblockscanner-dashboard (branch dashboard-chart): don't edit it.
 
 Read first: NEXT_SESSION.md (the plan; where it differs from the spec, it wins): its Status, "Still to build" and "Review findings". Then market-xray/SPEC.md §17 for what is built.
 
 Build in this order, each with its test:
-1. npm run calls in the morning chain: a step in REFRESH_STEPS (adapters/kite/morning.js) after the scan, so data/board.json is fresh every morning without a manual run;
-2. review finding 1's leftover (serve the last good seal while a seal read is in flight, so a slow Supabase never stalls the live prices), then findings 4, 5 and 6;
-3. only if the user asks: the seal iMessage, the coin_vol arm, scan --date --dry-run.
+1. open calls across an F&O expiry ("Still to build" item 2), before the 27 Oct expiry;
+2. only if the user asks: the seal iMessage, the coin_vol arm, scan --date --dry-run.
 
 Rules:
 - Rule set rs-720102371efd is frozen (src/rule-sets.js): never edit its constants. Costs (src/costs.js) apply on read and may change.
@@ -22,7 +21,7 @@ Rules:
 - src stays pure: no node: imports, and every function takes asOf.
 - Never push or merge without the user's yes.
 
-Context: the first live calls (data day 14 Oct) enter at the 15 Oct close, show results from 08:00 on 16 Oct and exit about 22 Oct. Kite access ends 12 Nov unless renewed; the renewal decision (about 5 Nov) rests on data/replay/rs-720102371efd.json, shown on the board's Overall sheet.
+Context: the first live calls (data day 14 Oct) entered at the 15 Oct close and exit about 22 Oct; the 15 Oct seal's calls enter at the 16 Oct close. Kite access ends 12 Nov unless renewed; the renewal decision (about 5 Nov) rests on data/replay/rs-720102371efd.json, shown on the board's Overall sheet.
 
 Done when each item is built with its test, all tests pass in the three time zones, the work is committed on call-ledger-launch, and the Status section of this file says what is built.
 ```
@@ -31,15 +30,24 @@ This file is the launch plan. On 14 Oct the plan in `market-xray/CALL_LEDGER_SPE
 
 ## Status
 
-Updated 15 Oct 2026, 22:54 IST. **Steps 0-11 are built and pushed: the scan seals live, and the ledger, the replay and the Calls tab run on real data. Next: "Still to build" below.**
+Updated 16 Oct 2026, 12:50 IST. **Steps 0-11 are built and pushed. On 16 Oct `npm run calls` joined the morning chain and review findings 1, 4, 5 and 6 were fixed, committed on `call-ledger-launch` and not pushed. Next: "Still to build" below.**
 
-- **Code:** branch `call-ledger-launch` on GitHub, on top of `main` (b65e526); steps 0-11 are pushed (through 15f20c3); not merged to `main`. 531 tests pass in all three time zones.
+- **Code:** branch `call-ledger-launch` on GitHub, on top of `main` (b65e526); steps 0-11 are pushed (through 4dc28c4); the 16 Oct work is committed locally, not pushed; not merged to `main`. 534 tests pass in all three time zones.
+- **Built on 16 Oct:**
+  - The board in the morning chain: `calls` is a `REFRESH_STEPS` step from 08:02, after the scan (KITE-50), so `data/board.json` is fresh every morning. It takes about 2 minutes on Supabase.
+  - Finding 1's leftover (SERVE-15): the live server runs one seal read at a time, the first when it starts listening, and no payload waits for it, so a slow or failing Supabase never stalls the prices.
+  - Finding 4 (SEAL-7): `sealedAt` is taken when the seal is built, after the series load.
+  - Finding 5 (STORE-20): the local store writes a seal exclusively (a hard link that refuses an existing file), so an overlapping run gets `already_sealed` instead of overwriting.
+  - Finding 6 (SEAL-5): the scan starts from the universe on or before the latest stored bar's day, so a run after the 09:00 refresh loads the series once.
 - **Dashboard (another session):** branch `dashboard-chart` in the worktree `~/code/Financeblockscanner-dashboard`, 3 commits on 25f12d5, not pushed: a candle chart on the live lookup with the sealed zone and paper marks, a watchlist of the sealed calls with sparklines, and Key info. Its session is "Build KLineChart dashboard, volume only (steps 1-4)"; its hand-over is `dashboard-steps-1-4.md` in the parent session's shared notes folder.
 - **Live:**
   - Rule set `rs-720102371efd`, frozen at 2026-10-15T00:36:00+05:30 (`openBasisAllowed` true: five stocks' 13 Oct Kite opens matched NSE's).
-  - First live seal: data day 14 Oct, sealed 15 Oct 13:18 IST, hash verified, coverage 213/213.
+  - First live seal: data day 14 Oct, sealed 15 Oct 13:18 IST, hash verified, coverage 213/213. Entered at the 15 Oct close.
     - Buying: POLYCAB, TCS, HCLTECH, KPITTECH, BANKINDIA.
     - Selling: JSWENERGY, TIINDIA, ADANIENSOL, JSWSTEEL, RBLBANK.
+  - Second seal: data day 15 Oct, sealed 16 Oct about 12:22 IST, hash chain verified (2 seals); its 8 calls enter at the 16 Oct close.
+    - Buying: INDIANB, PERSISTENT, BHEL, POLYCAB, UNIONBANK.
+    - Selling: ICICIPRULI, MARICO, NMDC.
   - Supabase is at migration 002, with RLS on 8/8 tables and bars through 14 Oct.
   - The launchd morning job runs from the clone with `MX_STORE=supabase`.
 - **Links:**
@@ -47,7 +55,7 @@ Updated 15 Oct 2026, 22:54 IST. **Steps 0-11 are built and pushed: the scan seal
     - Each call is a card with its paper plan and a chart: daily closes, the zone, today's price, and BUY/SELL (SHORT/BUY BACK) markers.
   - On the phone: needs Tailscale; then `npm run live -- --store supabase --tailnet-host <mac>.<tailnet>.ts.net` and `tailscale serve --bg 4175`.
   - Public demo, synthetic data only: https://market-xray-demo.netlify.app.
-  - Calls tab with results (this Mac): run `npm run calls -- --store supabase`, then `npm run ui`, and open http://127.0.0.1:4174/ui/board.html. It needs no Kite session.
+  - Calls tab with results (this Mac): `npm run ui`, then open http://127.0.0.1:4174/ui/board.html. The morning chain refreshes it; `npm run calls -- --store supabase` refreshes it by hand. It needs no Kite session.
 - **Built on 15 Oct (steps 8-11):**
   - Review finding 3 (SEAL-6): a missed login on a month's first weekday no longer seals that day empty.
   - `src/ledger.js` (LEDGER-1 to 8), `npm run replay` (REPLAY-1, 2), and `npm run calls` with `ui/board.html` (BOARD-1 to 4).
@@ -55,16 +63,17 @@ Updated 15 Oct 2026, 22:54 IST. **Steps 0-11 are built and pushed: the scan seal
   - `npm run replay -- --store supabase` (3 min 10 s): 740 data days, 13 Oct 2023 to 14 Oct 2026. With entry at the next open, the scanner's 4,413 closed calls were 47.4% correct, at a mean of +0.04% before costs and −0.10% after. Random picks: −0.08% and −0.22%. Scanner minus random picks: +0.09% a seal day after costs, over 712 days. Close entry is similar. Details are in `market-xray/STATUS.md`.
   - Replay ticks (your choice): each stock's October 2026 tick applies to earlier months, labelled on the replay.
 - **Not done:**
-  - The unattended 07:45 to 08:02 run hasn't sealed yet: there was no morning login on 14 or 15 Oct, and the 15 Oct chain was run by hand at 13:13.
+  - The unattended 07:45 to 08:02 run hasn't sealed yet: there was no morning login on 14, 15 or 16 Oct. The 15 Oct chain was run by hand at 13:13; on 16 Oct the 07:45 job waited until 11:00 without a login, and a rerun logged in at 12:15 and sealed.
+  - The `calls` step hasn't run inside the chain yet (first chance: Monday 19 Oct). It was run by hand the same way the chain runs it (`MX_STORE=supabase node jobs/calls.js`, exit 0).
   - Tailscale isn't installed.
   - Everything under "Still to build".
 - Zerodha storage request: sent.
 
 ## Daily routine
 
-1. **By 08:45 IST:** log in to Kite on the page the 07:45 job opens. The job then runs `bars:fetch` and `scan` from 08:02, which seals that day's calls; a seal before 09:00 enters at the open. From 09:00 it refreshes the instrument lists, the universe and history.
+1. **By 08:45 IST:** log in to Kite on the page the 07:45 job opens. The job then runs `bars:fetch`, `scan` and `calls` from 08:02, which seals that day's calls and refreshes the board; a seal before 09:00 enters at the open. From 09:00 it refreshes the instrument lists, the universe and history.
 2. **After 09:00:** run `cd ~/code/Financeblockscanner/market-xray && npm run live -- --store supabase` and open http://127.0.0.1:4175/ui/live.html. The page lists the sealed calls with live prices, and each call opens its order book.
-3. **For results:** run `npm run calls -- --store supabase`, then `npm run ui`, and open http://127.0.0.1:4174/ui/board.html (Setups and Calls).
+3. **For results:** run `npm run ui` and open http://127.0.0.1:4174/ui/board.html (Setups and Calls). The morning chain wrote it; `npm run calls -- --store supabase` refreshes it later in the day.
 4. **If the login was missed:**
    1. Run `npm run kite:login` and log in on this Mac.
    2. Run `MX_STORE=supabase npm run kite:morning`, before 15:15 IST so the calls enter at the close.
@@ -74,27 +83,27 @@ Updated 15 Oct 2026, 22:54 IST. **Steps 0-11 are built and pushed: the scan seal
 
 In this order. Each needs its test, and SPEC and DATA_CONTRACT changes ship with the code.
 
-1. **The board in the morning chain.** `npm run calls` is not in `REFRESH_STEPS` (`adapters/kite/morning.js`), so the Calls tab changes only when it is run by hand. Add it after the scan; it needs no Kite session.
-2. **Review leftovers** (table below): finding 1's stall, then findings 4, 5 and 6.
-3. **The dashboard branch**, owned by its own session: rebase `dashboard-chart` onto `call-ledger-launch` now that steps 8-11 are pushed, then fast-forward, with the user's yes. Expect conflicts in SPEC.md (the UI and LIVE rule rows and §16) and DATA_CONTRACT.md (the Quote and ScanSnapshot rows). After the rebase, delete `|| href === 'board.html'` in UI-44 (`test/ui-live.test.js`), run `npm test`, and check real data with `npm run live -- --store supabase`.
-4. **Open calls across an F&O expiry** (27 Oct, then each month): a stock dropped from F&O stops being fetched, so its open call cannot exit. Either make `bars:fetch` also fetch the stocks of open calls (their tokens are in `bar_series.instrument_token`), or backfill when it happens: Kite still returns the cash stock's candles.
-5. **Optional, only if the user asks:**
+Done on 16 Oct: the board in the morning chain, and review findings 1, 4, 5 and 6 (Status).
+
+1. **The dashboard branch**, owned by its own session: rebase `dashboard-chart` onto `call-ledger-launch` now that steps 8-11 are pushed, then fast-forward, with the user's yes. Expect conflicts in SPEC.md (the UI and LIVE rule rows and §16) and DATA_CONTRACT.md (the Quote and ScanSnapshot rows). After the rebase, delete `|| href === 'board.html'` in UI-44 (`test/ui-live.test.js`), run `npm test`, and check real data with `npm run live -- --store supabase`.
+2. **Open calls across an F&O expiry** (27 Oct, then each month): a stock dropped from F&O stops being fetched, so its open call cannot exit. Either make `bars:fetch` also fetch the stocks of open calls (their tokens are in `bar_series.instrument_token`), or backfill when it happens: Kite still returns the cash stock's candles.
+3. **Optional, only if the user asks:**
    - an iMessage after each seal through the existing notify path, at most 200 characters;
    - the `coin_vol` arm (population passing G1, G2 and G3) in the ledger and the replay;
    - `scan --date YYYY-MM-DD --dry-run` to check a past day.
 
 ## Review findings
 
-From the review of the branch on 15 Oct. Findings 2 and 3 are fixed and finding 1 is mostly fixed (15 Oct). Finding 1's leftover and findings 4-6 are open (Still to build, item 2).
+From the review of the branch on 15 Oct. All six are fixed: 2 and 3 and most of 1 on 15 Oct, 1's leftover and 4-6 on 16 Oct.
 
 | # | Fix | Where | Problem | Smallest fix |
 |---|---|---|---|---|
-| 1 | Mostly fixed | `adapters/kite/live-server.js` `latestCalls`, `adapters/kite/live.js` `callsProviderFor` | Fixed: a failed read now keeps the last good seal for a minute (SERVE-14). Left: the one failing read a minute still stalls that tick through the client's retries. Before the fix, the seal was cached only after a successful read. If Supabase is slow or down, every once-a-second price tick waits through the client's retries, so the live prices freeze although Kite is fine. | Cache the seal read for a minute in the server, success or failure, like `finalDateFor`. Keep the last good seal on failure. Delete the provider's own cache. |
+| 1 | Fixed | `adapters/kite/live-server.js` `latestCalls`, `adapters/kite/live.js` `callsProviderFor` | Fixed: a failed read keeps the last good seal for a minute (SERVE-14, 15 Oct), and on 16 Oct the server runs one read at a time and no payload waits for it (SERVE-15). Before the fix, the seal was cached only after a successful read. If Supabase is slow or down, every once-a-second price tick waits through the client's retries, so the live prices freeze although Kite is fine. | Cache the seal read for a minute in the server, success or failure, like `finalDateFor`. Keep the last good seal on failure. Delete the provider's own cache. |
 | 2 | Fixed | `ui/live-render.js` `renderCalls` | Fixed on 15 Oct: the same calls now move in place (UI-57 checks that focus survives). Before the fix, the panel rebuilt all its buttons with every payload, so keyboard focus is lost every second and a click during a redraw can miss. `renderLive` keeps focus; this panel doesn't. | When the same stocks are shown in the same order, update only the price lines. Add a fake-DOM test that focus survives a render. |
 | 3 | Fixed | `jobs/scan.js` `ticksFor` | Fixed on 15 Oct (SEAL-6). Before the fix: with no instrument list of D's month, `monthTickSchedule` throws for every stock, so all zones read `tick_unknown` and the day is sealed with zero calls, for good. For example, a missed 2 Nov login means the 3 Nov scan seals 2 Nov empty, although its zones are all October's. | Fall back to the previous month's schedule, ending at the 1st of D's month (an entry with tick null), so October zones resolve and November ones still read `tick_unknown`. |
-| 4 | Should | `jobs/scan.js`, the `seal` object | `sealedAt` is taken when the job starts, 100-200 s before the write. Near 09:00 or 15:15 the page shows an earlier time than the real seal. The ledger's `max(sealedAt, inserted_at)` stays correct. | Take a fresh `now()` just before building the seal; one line. |
-| 5 | Nice | `adapters/storage/local-store.js` `putSeal` | Check-then-rename: two overlapping `--store local` scans can overwrite a seal. Supabase's keys already refuse this. | Write the final file with `{ flag: 'wx' }` and map EEXIST to `already_sealed`. |
-| 6 | Nice | `jobs/scan.js` `main` | A run after 09:00 loads all 213 series twice (about 200 s), because today's universe is newer than D. | Pick the first universe on or before `store.latestBarSession()` instead of today. |
+| 4 | Fixed | `jobs/scan.js`, the `seal` object | Fixed on 16 Oct (SEAL-7). Before the fix: `sealedAt` is taken when the job starts, 100-200 s before the write. Near 09:00 or 15:15 the page shows an earlier time than the real seal. The ledger's `max(sealedAt, inserted_at)` stays correct. | Take a fresh `now()` just before building the seal; one line. |
+| 5 | Fixed | `adapters/storage/local-store.js` `putSeal` | Fixed on 16 Oct (STORE-20), with a hard link rather than `wx` so a reader never sees a half-written file; the file name covers the (rule set, data day) key only. Before the fix: check-then-rename: two overlapping `--store local` scans can overwrite a seal. Supabase's keys already refuse this. | Write the final file with `{ flag: 'wx' }` and map EEXIST to `already_sealed`. |
+| 6 | Fixed | `jobs/scan.js` `main` | Fixed on 16 Oct (SEAL-5). Before the fix: a run after 09:00 loads all 213 series twice (about 200 s), because today's universe is newer than D. | Pick the first universe on or before `store.latestBarSession()` instead of today. |
 
 ## Done: steps 0-11 (14-15 Oct)
 
@@ -186,15 +195,15 @@ From the review of the branch on 15 Oct. Findings 2 and 3 are fixed and finding 
 - **Every weekday:** log in to Kite by 08:45 IST, then start the live page after 09:00 (Daily routine).
 - **Cost rates:** check `costs-in-1` and your brokerage and DP charge. Costs apply on read, so this never blocks sealing.
 - **Phone:** install Tailscale on the Mac and the phone if you want the live page there.
-- **After the morning job:** run `npm run calls -- --store supabase` to refresh the Calls tab, until it joins the morning chain.
-- **From 08:00 on 16 Oct:** run `npm run calls -- --store supabase` to see the first entries; the first exits come about 21-22 Oct.
+- **Push:** say yes to push the 16 Oct commit on `call-ledger-launch`; the morning job already runs it from the clone.
+- **About 21-22 Oct:** the first exits show on the board.
 - **Merge:** merge `call-ledger-launch` into `main` when you are happy with it.
 - **About 5 Nov:** decide on Kite renewal from the replay, and renew by 12 Nov.
 - **If Zerodha refuses storage:** `storage:purge` deletes the seals too, so export them first.
 
 ## Known risks
 
-- A stock that leaves F&O during a hold (for example at the 27 Oct expiry) stops being fetched, so its open call shows "no bars since" (Still to build, item 4).
+- A stock that leaves F&O during a hold (for example at the 27 Oct expiry) stops being fetched, so its open call shows "no bars since" (Still to build, item 2).
 - `costs-in-1` rates are unverified until the user checks them, so after-cost figures are estimates until then.
 - The replay applies today's F&O list and the October 2026 ticks to past dates (survivorship bias), and its label says so. Its ticks come from the lists of the latest D's month and the month before, so a replay run after November would extend November's tick back instead (a shortcut noted in `jobs/replay.js`).
 - Zones based in a month without a saved list read `tick_unknown`. September-based zones clear by about D = 16 Oct; month starts are fixed (finding 3).

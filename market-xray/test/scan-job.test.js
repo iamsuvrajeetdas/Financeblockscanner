@@ -143,18 +143,30 @@ test('SEAL-4 a frozen rule set seals D once, prints an already sealed day, and c
   assert.equal(JSON.parse(seals[1].sealJson).universeDate, '2026-10-12', 'a universe at most 3 days older than D');
 });
 
-test('SEAL-5 coverage below 95% stops the scan; the universe is D\'s own snapshot, never a newer one, and never more than 3 days older', async () => {
+test('SEAL-5 coverage below 95% stops the scan; the universe is D\'s own snapshot, never a newer one, loaded once, and never more than 3 days older', async () => {
   const gap = await seeded({ gaps: ['SYNM'] });
   assert.deepEqual(await gap.run(['--dry-run']), { ok: false, sealed: false });
   assert.equal(gap.lines.at(-1), 'Coverage 3/4 for 12 Oct 2026 is below 95%: run npm run bars:fetch -- --store local --reconcile, then scan again.');
 
   const newer = await seeded({ universes: ['2026-10-12', '2026-10-13'] });
-  const dry = await newer.run(['--dry-run']);
+  const asked = [];
+  const counted = { ...newer.store, getUniverseSnapshot: (q) => { asked.push(q.onOrBefore); return newer.store.getUniverseSnapshot(q); } };
+  const dry = await newer.run(['--dry-run'], { store: counted });
   assert.equal(dry.seal.universeDate, '2026-10-12', newer.lines.join('\n'));
+  assert.deepEqual(asked, ['2026-10-12'], 'after the 09:00 refresh made a newer universe, the series are still loaded once');
 
   const stale = await seeded({ at: '2026-10-13T09:00:00+05:30', universes: ['2026-10-08'] });
   assert.deepEqual(await stale.run(['--dry-run']), { ok: false, sealed: false });
   assert.equal(stale.lines.at(-1), 'universe-2026-10-08 is neither 2026-10-12\'s snapshot nor one at most 3 days older: run npm run bars:fetch -- --store local, then scan again.');
+});
+
+test('SEAL-7 sealedAt is when the seal is built, after the series are loaded, not when the job started', async () => {
+  const w = await seeded();
+  // On the real store loading takes minutes: the clock moves on before the seal is built.
+  const slow = { ...w.store, getSeals: async (q) => { w.clock.advance(150000); return w.store.getSeals(q); } };
+  assert.equal((await w.run([], { ruleSet: FROZEN, store: slow })).sealed, true, w.lines.join('\n'));
+  const [s] = await w.store.getSeals({ ruleSetId: ruleSetIdentity().ruleSetId });
+  assert.deepEqual([s.sealedAt, JSON.parse(s.sealJson).sealedAt], ['2026-10-13T03:32:30.000Z', '2026-10-13T03:32:30.000Z']);
 });
 
 test('SEAL-6 without a list of D\'s month, zones based in the month before resolve and zones based in D\'s month read tick_unknown', async () => {
