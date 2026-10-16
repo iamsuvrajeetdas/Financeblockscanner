@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import {
   readLivePayload, buildLiveView, buildUniverseView, buildStrategiesView, normalizeSymbol, LIVE_PAYLOAD_VERSION, COVERAGE_LINE_CAP, CLOCK_SKEW_LIMIT_MS, BOOK_LEVELS, MAX_BARS,
 } from '../ui/live-model.js';
-import { renderLive, renderUniverse, renderMessage, renderServerLost, renderServerRetrying, renderCalls, renderStrategies } from '../ui/live-render.js';
+import { renderLive, renderUniverse, renderMessage, renderServerLost, renderServerRetrying, renderCalls, renderWatchlist, renderStrategies } from '../ui/live-render.js';
 import { candleData, aggregate, indexOfDate, sealOverlays, PERIODS } from '../ui/live-chart.js';
 import { LIVE_COPY } from '../ui/live-copy.js';
 import { historyBody } from '../ui/history-render.js';
@@ -864,7 +864,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
     } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(LIVE_COPY);
-  assert.equal(out.length, 117, 'every string and both samples of every function');
+  assert.equal(out.length, 123, 'every string and both samples of every function');
   for (const s of out) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `live-copy.js "${s}" contains evidence wording "${word}"`);
     assert.doesNotMatch(s, /institutional/i, `live-copy.js "${s}"`);
@@ -1090,5 +1090,47 @@ test('UI-60 Strategies lists the frozen rule set read-only; renderChart builds o
       'a shown-again panel resizes; a new stock drops the old drawings');
   } finally {
     delete globalThis.klinecharts;
+  }
+});
+
+test('UI-61 the watchlist lists the latest seal\'s calls, each a button with its last close and a sparkline of its last 20 closes; it stays in place for the same seal and opens the stock', async () => {
+  const closes = WEEK.concat(Array.from({ length: 18 }, (_, i) => dayBar(`2026-09-${String(i + 1).padStart(2, '0')}`, '850', '860', '840', `85${i % 10}`))).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const calls = { ...SEAL_CALLS, rows: [
+    { ...SEAL_CALLS.rows[0], bars: closes.map(({ date, high, low, close }) => ({ date, high, low, close })) },
+    { side: 'selling', rank: 1, symbol: 'M&M', zoneLow: '2214.0', zoneHigh: '2307.9', baseDate: '2026-10-09', zoneDay: 1, close: '2194.9', volumeRatioHundredths: 468, now: null, bars: [] },
+  ] };
+  const view = viewOf(payload({ calls }));
+  const [hindalco] = view.calls.groups[0].rows;
+  const spark = hindalco.spark;
+  assert.equal(spark.points.split(' ').length, 20, 'the last 20 closes up to D');
+  assert.deepEqual([spark.width, spark.height, spark.points.split(' ')[0], spark.points.split(' ').at(-1)], [120, 32, '0,27.8', '120,10.2'], 'first close ₹854 and last ₹886 within ₹850–₹901');
+  assert.deepEqual([spark.close, spark.label], ['₹886.00 · 12 Oct close', 'HINDALCO: its last 20 daily closes, ranging ₹850.00–₹901.00']);
+  assert.equal(view.calls.groups[1].rows[0].spark, null, 'no bars, no sparkline');
+
+  const doc = new FakeLiveDocument();
+  renderWatchlist(doc, view.calls);
+  const box = doc.getElementById('watchlist');
+  assert.equal(box.hidden, false);
+  assert.deepEqual(box.querySelectorAll('.watch-pick').map((b) => [b.textContent, b.dataset.symbol, b.type]), [['HINDALCO', 'HINDALCO', 'button'], ['M&M', 'M&M', 'button']]);
+  assert.deepEqual(box.querySelectorAll('.watch-side').map((h) => h.textContent), ['Buying · 1', 'Selling · 1']);
+  assert.deepEqual(box.querySelectorAll('.spark').map((svg) => [svg.getAttribute('viewBox'), svg.getAttribute('aria-label')]), [['0 0 120 32', spark.label]]);
+  assert.equal(box.querySelector('.spark-line').getAttribute('points'), spark.points);
+  const first = box.querySelectorAll('.watch-pick')[0];
+  first.focus();
+  renderWatchlist(doc, viewOf(payload({ calls, asOf: T('11:02:09') })).calls);
+  assert.equal(box.querySelectorAll('.watch-pick')[0], first, 'the same seal stays in place');
+  assert.equal(doc.activeElement, first, 'so focus survives each payload');
+  renderWatchlist(doc, null);
+  assert.deepEqual([box.hidden, box.children.length], [true, 0]);
+
+  const universe = { v: 1, asOf: AS_OF, date: DAY, symbols: ['HINDALCO', 'M&M'], feed: FEED, calls };
+  const page = await bootMain('watchlist', async () => ({ ok: true, status: 200, json: async () => universe }));
+  try {
+    const pick = page.doc.getElementById('watchlist').querySelectorAll('.watch-pick')[1];
+    page.doc.getElementById('watchlist').dispatch('click', { target: pick });
+    assert.deepEqual(FakeEventSource.made.map((s) => s.url), ['/api/events?symbol=M%26M'], 'a watchlist button opens its stock');
+    assert.equal(page.doc.getElementById('search-input').value, 'M&M');
+  } finally {
+    page.restore();
   }
 });

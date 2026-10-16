@@ -114,6 +114,55 @@ function chartNode(doc, chart) {
   return svg;
 }
 
+/** A watchlist sparkline from the view's points (SVG user units), stretched to its box and labelled for screen readers. */
+function sparkNode(doc, spark) {
+  const svg = svgNode(doc, 'svg', 'spark');
+  svg.setAttribute('viewBox', `0 0 ${spark.width} ${spark.height}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', spark.label);
+  const line = svgNode(doc, 'polyline', 'spark-line');
+  line.setAttribute('points', spark.points);
+  svg.append(line);
+  return svg;
+}
+
+/**
+ * The watchlist beside the chart: each sealed call's stock, a group per side in rank order, as a button (its
+ * data-symbol is what ui/live-main.js follows) with its last close and a sparkline of its last 20 closes. Closes
+ * change once a day, so the same seal's list stays in place and keeps focus. Hidden without calls.
+ * @param {Document} doc
+ * @param {object | null} calls the view's calls
+ */
+export function renderWatchlist(doc, calls) {
+  const box = doc.getElementById('watchlist');
+  if (calls === null) {
+    box.hidden = true;
+    box.replaceChildren();
+    box.dataset.key = '';
+    return;
+  }
+  const key = [calls.meta, ...calls.groups.flatMap((g) => g.rows.map((r) => r.symbol))].join(',');
+  if (box.dataset.key === key) return;
+  const groups = calls.groups.map((group) => {
+    const list = el(doc, 'ol', 'watch-list');
+    list.append(...group.rows.map((row) => {
+      const pick = el(doc, 'button', 'watch-pick', row.symbol);
+      pick.type = 'button';
+      pick.dataset.symbol = row.symbol;
+      const item = el(doc, 'li', 'watch-row');
+      item.append(pick, ...(row.spark === null ? [] : [el(doc, 'span', 'watch-close', row.spark.close), sparkNode(doc, row.spark)]));
+      return item;
+    }));
+    const node = el(doc, 'div', 'watch-group');
+    node.append(el(doc, 'h3', 'watch-side', group.title), list);
+    return node;
+  });
+  box.replaceChildren(el(doc, 'h2', 'watch-title', LIVE_COPY.watchlist.title), el(doc, 'p', 'item-note', LIVE_COPY.watchlist.note), ...groups);
+  box.dataset.key = key;
+  box.hidden = false;
+}
+
 /** Calls whose cards can be updated in place: the same stocks, seal and chart scales, and the same rows with a price dot. */
 function callsKey(calls) {
   return [calls.meta, ...calls.groups.flatMap((g) => g.rows.map((r) => `${r.symbol}|${r.chart.scale}|${r.chart.now === null ? 0 : 1}`))].join(',');

@@ -188,7 +188,10 @@ export function renderChart(doc, candles) {
   }
   const key = JSON.stringify([candles.symbol, candles.bars.length, candles.bars[0], candles.bars.at(-1), candles.zone, candles.marks]);
   if (shown.chart === null) {
-    const chart = engine.init(doc.getElementById('price-chart'), { locale: 'en-US', timezone: 'Asia/Kolkata', styles: 'dark' });
+    const host = doc.getElementById('price-chart');
+    const chart = engine.init(host, { locale: 'en-US', timezone: 'Asia/Kolkata', styles: 'dark' });
+    // On a phone the always-on legends would cover the candles, so there they show only while touching.
+    if (host.clientWidth < 600) chart.setStyles({ candle: { tooltip: { showRule: 'follow_cross' } }, indicator: { tooltip: { showRule: 'follow_cross' } } });
     engine.registerOverlay(ZONE_OVERLAY);
     engine.registerOverlay(MARK_OVERLAY);
     chart.createIndicator({ name: 'VOL', calcParams: [] });

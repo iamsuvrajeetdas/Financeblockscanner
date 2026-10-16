@@ -357,6 +357,9 @@ function entryOf(sealMs) {
 }
 
 const CHART = Object.freeze({ width: 640, height: 200, left: 6, right: 110, top: 16, bottom: 24, sessions: 22 });
+const SPARK = Object.freeze({ width: 120, height: 32, closes: 20 });
+const num = (price) => price.minor / 10 ** price.scale;
+const r1 = (v) => Math.round(v * 10) / 10;
 
 /**
  * One call's chart as SVG user units: its daily closes up to D, the zone band, today's price, and the
@@ -367,12 +370,10 @@ function chartOf(row, dataDate, entry, exitDate, asOfMs) {
   const past = row.bars.filter((b) => b.date <= dataDate).slice(-CHART.sessions);
   const dates = [...past.map((b) => b.date), ...weekdaysAfter(dataDate, SWING.horizonSessions)];
   const at = new Map(dates.map((d, i) => [d, i]));
-  const num = (price) => price.minor / 10 ** price.scale;
   const values = [...past.flatMap((b) => [num(b.high), num(b.low)]), num(row.zoneLow), num(row.zoneHigh), ...(row.now === null ? [] : [num(row.now.price)])];
   const pad = (Math.max(...values) - Math.min(...values)) * 0.08 || Math.max(...values) * 0.01;
   const lo = Math.min(...values) - pad;
   const hi = Math.max(...values) + pad;
-  const r1 = (v) => Math.round(v * 10) / 10;
   const xOf = (i) => r1(CHART.left + (i * (CHART.width - CHART.left - CHART.right)) / Math.max(1, dates.length - 1));
   const yOf = (v) => r1(CHART.top + ((hi - v) * (CHART.height - CHART.top - CHART.bottom)) / (hi - lo));
   const buying = row.side === 'buying';
@@ -390,6 +391,28 @@ function chartOf(row, dataDate, entry, exitDate, asOfMs) {
     entry: entry === null || !at.has(entry.date) ? null : { x: xOf(at.get(entry.date)), text: buying ? C.mark.buy(shortDate(entry.date), entry.auction) : C.mark.short(shortDate(entry.date), entry.auction) },
     exit: { x: xOf(at.get(exitDate)), text: buying ? C.mark.sell(shortDate(exitDate)) : C.mark.cover(shortDate(exitDate)) },
     axis: { y: CHART.height - 6, first: { x: xOf(0), text: past.length === 0 ? '' : shortDate(past[0].date) }, data: past.length === 0 ? null : { x: xOf(past.length - 1), text: shortDate(dataDate) } },
+  };
+}
+
+/**
+ * A call's watchlist sparkline: its last 20 daily closes up to D as SVG points scaled to their own range,
+ * its last close with its date, and a label naming the range; null without bars.
+ */
+function sparkOf(row, dataDate) {
+  const W = LIVE_COPY.watchlist;
+  const past = row.bars.filter((b) => b.date <= dataDate).slice(-SPARK.closes);
+  if (past.length === 0) return null;
+  const closes = past.map((b) => b.close);
+  const low = closes.reduce((a, b) => (comparePrice(b, a) < 0 ? b : a));
+  const high = closes.reduce((a, b) => (comparePrice(b, a) > 0 ? b : a));
+  const span = num(high) - num(low);
+  const yOf = (p) => r1(span === 0 ? SPARK.height / 2 : 2 + ((num(high) - num(p)) * (SPARK.height - 4)) / span);
+  const last = past.at(-1);
+  return {
+    width: SPARK.width, height: SPARK.height,
+    points: closes.map((p, i) => `${r1((i * SPARK.width) / Math.max(1, past.length - 1))},${yOf(p)}`).join(' '),
+    close: W.close(rupees(last.close), shortDate(last.date)),
+    label: W.label(row.symbol, formatCount(past.length), rupees(low), rupees(high)),
   };
 }
 
@@ -419,6 +442,7 @@ function callsViewOf(calls, asOfMs) {
           plan: plan(side),
           why: C.why(shortDate(calls.dataDate), rupees(r.close), ratioText(r.volumeRatioHundredths), shortDate(r.baseDate)),
           chart: chartOf(r, calls.dataDate, entry, exitDate, asOfMs),
+          spark: sparkOf(r, calls.dataDate),
         })),
       };
     }),

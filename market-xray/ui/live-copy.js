@@ -100,6 +100,13 @@ export const LIVE_COPY = Object.freeze({
     noEngine: 'The chart engine (vendor/klinecharts.js) did not load.',
   }),
   nav: Object.freeze({ label: 'Pages', markets: 'Markets', screener: 'Screener', strategies: 'Strategies', paper: 'Paper trading and reports' }),
+  // The watchlist beside the chart: the latest seal's calls, each with a sparkline of its daily closes.
+  watchlist: Object.freeze({
+    title: 'Watchlist',
+    note: 'The latest seal\'s calls, each with its last 20 daily closes',
+    close: (price, date) => `${price} · ${date} close`,
+    label: (symbol, n, low, high) => `${symbol}: its last ${n} daily closes, ranging ${low}–${high}`,
+  }),
   // The frozen rule set's constants, read-only (src/rule-sets.js).
   strategies: Object.freeze({
     title: 'Strategies',

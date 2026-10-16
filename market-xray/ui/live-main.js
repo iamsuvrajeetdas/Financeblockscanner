@@ -3,7 +3,9 @@
 // and re-rendering the view from each payload. Same-origin requests only; no fixtures,
 // no timers and no clock: the server's payload carries the time shown.
 import { buildLiveView, buildUniverseView, buildStrategiesView, readLivePayload, normalizeSymbol } from './live-model.js';
-import { renderLive, renderUniverse, renderHeader, renderMessage, renderServerLost, renderServerRetrying, renderCalls, renderStrategies } from './live-render.js';
+import {
+  renderLive, renderUniverse, renderHeader, renderMessage, renderServerLost, renderServerRetrying, renderCalls, renderWatchlist, renderStrategies,
+} from './live-render.js';
 import { renderChart } from './live-chart.js';
 import { LIVE_COPY } from './live-copy.js';
 
@@ -64,6 +66,7 @@ function follow(symbol) {
       const view = buildLiveView(readLivePayload(JSON.parse(event.data)));
       renderLive(doc, view);
       renderCalls(doc, view.calls);
+      renderWatchlist(doc, view.calls);
       renderChart(doc, view.stock === null ? null : view.stock.chart.candles);
       clearError();
     } catch (error) {
@@ -100,13 +103,15 @@ input.addEventListener('keydown', (event) => {
   show();
 });
 button.addEventListener('click', show);
-// A sealed call's button opens that stock, as if its ticker were typed.
-doc.getElementById('calls').addEventListener('click', (event) => {
+// A sealed call's button, on its card or in the watchlist, opens that stock, as if its ticker were typed.
+const openPicked = (event) => {
   const symbol = event.target && event.target.dataset ? event.target.dataset.symbol : undefined;
   if (!symbol) return;
   input.value = symbol;
   show();
-});
+};
+doc.getElementById('calls').addEventListener('click', openPicked);
+doc.getElementById('watchlist').addEventListener('click', openPicked);
 
 let reached = false;
 fetch(UNIVERSE_URL)
@@ -121,6 +126,7 @@ fetch(UNIVERSE_URL)
     renderUniverse(doc, universe.symbols);
     renderHeader(doc, universe.header, universe.notice);
     renderCalls(doc, universe.calls);
+    renderWatchlist(doc, universe.calls);
     renderMessage(doc, LIVE_COPY.pick);
     input.disabled = false;
     button.disabled = false;
