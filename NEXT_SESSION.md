@@ -11,10 +11,12 @@ Work only in ~/code/Financeblockscanner on branch call-ledger-launch. Never run 
 
 Read first: NEXT_SESSION.md (the plan; where it differs from the spec, it wins): its Status, "Still to build" and "Review findings" (the 23 Oct review). Then market-xray/SPEC.md §17 for what is built.
 
-Build in this order, each with its test (the numbers are the 23 Oct review findings; must-fixes 1 and 2 are done):
-1. should-fix 4: send a stock's daily bars only when they change;
-2. nice-to-haves 6 and 7;
-3. only if the user asks: the seal iMessage, the coin_vol arm, scan --date --dry-run.
+First check that the Supabase project answers (must-fix 8: on 23 Oct its address didn't resolve, probably paused after 7 idle days); if it doesn't, stop and ask the user to restore it. Then build in this order, each with its test (the numbers are the 23 Oct review findings; must-fixes 1 and 2 are done):
+1. must-fix 8: the 07:45 job reads the store once before it waits for the Kite login (keep-alive);
+2. should-fix 9: the live page says when the sealed calls can't be loaded;
+3. should-fix 4: send a stock's daily bars only when they change;
+4. nice-to-haves 6 and 7;
+5. only if the user asks: the seal iMessage, the coin_vol arm, scan --date --dry-run.
 
 Rules:
 - Rule set rs-720102371efd is frozen (src/rule-sets.js): never edit its constants. Costs (src/costs.js) apply on read and may change.
@@ -31,7 +33,7 @@ This file is the launch plan. On 14 Oct the plan in `market-xray/CALL_LEDGER_SPE
 
 ## Status
 
-Updated 23 Oct 2026, 21:21 IST. **Everything through the one-view Calls tab is built and pushed (d046e52), and must-fixes 1 and 2 of the 23 Oct review are built and committed on 23 Oct (push only with the user's yes). There has been no morning Kite login since 16 Oct, so data days 16-22 Oct have no seal and the 14 and 15 Oct calls haven't settled. Next: one Kite login, then should-fix 4 ("Still to build").**
+Updated 23 Oct 2026, 21:21 IST. **Everything through the one-view Calls tab is built and pushed (d046e52), and must-fixes 1 and 2 of the 23 Oct review are built and committed on 23 Oct (push only with the user's yes). There has been no morning Kite login since 16 Oct, so data days 16-22 Oct have no seal and the 14 and 15 Oct calls haven't settled. Supabase has been unreachable since at least 23 Oct (must-fix 8), so the store's seals, bars and history can't be read or written until it is restored. Next: restore Supabase, then one Kite login, then must-fix 8's keep-alive, should-fix 9 and should-fix 4 ("Still to build").**
 
 - **Code:** branch `call-ledger-launch` on GitHub, 18 commits on top of `main` (b65e526), no pull request, not merged. All work through 787549c is pushed; the must-fix commit of 23 Oct is not yet. 550 tests pass in all three time zones (23 Oct).
 - **Built on 23 Oct:**
@@ -100,9 +102,11 @@ In this order. Each needs its test, and SPEC and DATA_CONTRACT changes ship with
 
 Done on 16 Oct: the board in the morning chain, review findings 1, 4, 5 and 6 of 15 Oct, and the dashboard branch (merged and pushed). Done on 23 Oct: should-fix 5 (this file), must-fix 1 (open calls across an F&O expiry) and must-fix 2 (the live page opens without a valid Kite session).
 
-1. **Should-fix 4: send a stock's daily bars only when they change.** The first message of a stream carries them, later ones only when they change, and the page keeps the last ones for that stock. Update SPEC §16.
-2. **Nice-to-haves 6 and 7.**
-3. **Optional, only if the user asks:**
+1. **Must-fix 8, once Supabase is restored: keep the store awake.** The 07:45 job reads the store once (the `schema_migrations` check `store.ready()` already makes) before it waits for the Kite login, so a week without logins can't pause the free project again. Test that the read happens without a session.
+2. **Should-fix 9: say when the sealed calls can't be loaded.** The server sends whether the calls read failed; the page shows "Sealed calls couldn't be loaded: the data store isn't reachable" instead of "listed below".
+3. **Should-fix 4: send a stock's daily bars only when they change.** The first message of a stream carries them, later ones only when they change, and the page keeps the last ones for that stock. Update SPEC §16.
+4. **Nice-to-haves 6 and 7.**
+5. **Optional, only if the user asks:**
    - an iMessage after each seal through the existing notify path, at most 200 characters;
    - a phone alert when the 09:30 entries are taken;
    - the `coin_vol` arm (population passing G1, G2 and G3) in the ledger and the replay;
@@ -123,6 +127,7 @@ Of the branch at d046e52 and of the last week's runs. Load assumed: one person o
 | 1 | `adapters/kite/daily-bars.js` (lines 4 and 243: it fetches the universe's stocks only) | NSE drops some stocks from F&O at an expiry. If a stock with an open call is dropped on 27 Oct, its bars stop coming, so its exit-day close never arrives and the call stays "open" at an old price for good. Every call sealed from now on exits after 27 Oct. | **Fixed 23 Oct (FETCH-19).** Build: also fetch the stocks of unfinished calls, by their saved `bar_series.instrument_token`, with a test that a dropped stock's open call still closes. Before 27 Oct. |
 | 2 | `adapters/kite/live.js:242-246` | With an expired Kite session, `npm run live` prints "the Kite session expired ... run npm run kite:login" and exits, so http://127.0.0.1:4175/ui/live.html doesn't open at all. Since 16 Oct the local page has been dead every day. | **Fixed 23 Oct (SERVE-19 to 21).** Change: start in a logged-out mode with the last seal's calls, the Calls tab link and a "Log in to Kite" button; take Kite's redirect at 127.0.0.1:8765/kite/callback in the same process; start the stream after the login without a restart. |
 | 3 | The morning login (`adapters/kite/morning.js:267`, `~/Library/Logs/market-xray/morning.log`) | The 07:45 job waits about 3 hours for the Kite login; without it nothing runs. There was no login on 19-23 Oct, so data days 16-22 Oct have no seal and can't get one later, and the open calls can't settle. The log says "phone message sent", which only means Messages accepted it: the 13 Oct iMessage test failed. | User action: run `npm run kite:morning -- --setup` once; it sends a test iMessage, so you see whether reminders reach the phone. Then log in on this Mac when the 07:45 reminder arrives, before 08:45. |
+| 8 | Supabase project `zvxgvakamywpuqpwxjij` (`~/.config/market-xray/supabase.env`) | On 23 Oct at 21:27 IST its address had no DNS record (NXDOMAIN, from this Mac and from 1.1.1.1), so every store read fails ("fetch failed"): the live page shows no calls, and a morning chain after a login can't seal or settle. The seals (`call_seals`, the hash chain), the bars and the history live only there. Nothing has touched it since 16 Oct, and Supabase pauses a free project after 7 days without activity. The Supabase connector here can't see this project. | User action: in the Supabase dashboard of the account that owns `zvxgvakamywpuqpwxjij`, restore the project if it says Paused (the data is kept); if it is gone, stop and decide before any job runs. Build: a keep-alive, so the 07:45 job reads the store once before it waits for the Kite login and a week without logins can't pause it again. |
 
 **Should fix**
 
@@ -130,6 +135,7 @@ Of the branch at d046e52 and of the last week's runs. Load assumed: one person o
 |---|---|---|---|
 | 4 | `adapters/kite/live-server.js:176` | While a stock is open, the event stream sends a message every second, each with the stock's 250 daily bars (24 KB of about 150 KB, measured for POLYCAB). The bars change once a day: about 86 MB an hour on a phone for bars alone. The past comparisons (102 KB a message) predate the dashboard and have the same problem. | Change: send the bars in a stream's first message and again only when they change; the page keeps the last ones for that stock. About 10 lines, a test and SPEC §16. The same trick for the past comparisons cuts a message to about 25 KB. |
 | 5 | `NEXT_SESSION.md` | It still said the dashboard branch needed a rebase and wasn't pushed, and that Supabase had bars through 14 Oct. | Fixed in this update (23 Oct). |
+| 9 | The live page's notice (`ui/live-copy.js`) and the calls read (`adapters/kite/live-server.js` `latestCalls`) | When the store is down, the notice still says "the latest sealed calls are listed below", but no calls appear and nothing says why (seen on 23 Oct with Supabase unreachable; the server only logs "sealed calls not loaded"). | Change: send whether the calls read failed, and show "Sealed calls couldn't be loaded: the data store isn't reachable" in place of the promise. One test. |
 
 **Nice to have**
 
@@ -140,7 +146,7 @@ Of the branch at d046e52 and of the last week's runs. Load assumed: one person o
 
 **Pending, not bugs**
 
-- Settle the 14 and 15 Oct calls: log in, then `MX_STORE=supabase npm run kite:morning`. It fetches the bars since 15 Oct and settles the calls on the 21 and 22 Oct closes.
+- Settle the 14 and 15 Oct calls: restore Supabase (must-fix 8), log in, then `MX_STORE=supabase npm run kite:morning`. It fetches the bars since 15 Oct and settles the calls on the 21 and 22 Oct closes.
 - Data days 16-22 Oct have no seal and never will: seals are never back-filled.
 - Phone access: install Tailscale, then `npm run live -- --store supabase --tailnet-host <mac>.<tailnet>.ts.net` and `tailscale serve --bg 4175`.
 - Kite: the renewal decision is due about 5 Nov; access ends 12 Nov unless renewed.
