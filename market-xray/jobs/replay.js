@@ -24,9 +24,9 @@ import { dataDay, scanDay } from '../src/scan.js';
 import { callLedger, summarizeLedger } from '../src/ledger.js';
 import { AdapterError } from '../adapters/errors.js';
 import { openHistoryStore } from '../adapters/storage/store.js';
-import { DATA_DIR, ensurePrivateDir, writePrivateFile } from '../adapters/kite/files.js';
+import { DATA_DIR, coinU, ensurePrivateDir, writePrivateFile } from '../adapters/kite/files.js';
 import { loadSeries, seriesFromRows, storedUniverse } from './history.js';
-import { GENESIS_HASH, coinU, ruleSetIdentity, sealHash, ticksFor } from './scan.js';
+import { GENESIS_HASH, ruleSetIdentity, sealHash, ticksFor } from './scan.js';
 
 const USAGE = 'npm run replay -- --store local|supabase';
 const AREA = 'replay';

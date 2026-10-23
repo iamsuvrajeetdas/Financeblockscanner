@@ -23,6 +23,9 @@ export function sha256Hex(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
+/** The coin arm's i-th draw for a seal (src/ledger.js): the first 8 bytes of SHA-256 of `<hash>:<i>`, as a big-endian unsigned integer. */
+export const coinU = (hash, i) => BigInt(`0x${sha256Hex(`${hash}:${i}`).slice(0, 16)}`);
+
 /** Create a folder only its owner can read (700), or tighten an existing one. */
 export function ensurePrivateDir(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });

@@ -36,6 +36,8 @@ function appendStatus(doc, parent, status, staleHint) {
 export function renderHeader(doc, header, notice) {
   const lines = [['feed-when', header.when], ['feed-line', header.feed], ['feed-day', header.day], ['feed-clock', header.clock], ['feed-outdated', header.outdated]];
   doc.getElementById('feed-status').replaceChildren(...lines.filter(([, text]) => text).map(([className, text]) => el(doc, 'p', className, text)));
+  // The page's Log in link is in the markup; it shows only while the server has no Kite session.
+  doc.getElementById('login-link').hidden = !header.login;
   const box = doc.getElementById('notice');
   if (box.textContent !== notice) box.textContent = notice;
 }

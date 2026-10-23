@@ -97,16 +97,28 @@ export function startCallbackServer({ port, onRequestToken, host = '127.0.0.1', 
   });
 }
 
+/**
+ * Trade a redirect's one-time request_token for the day's access token and save the session
+ * privately: npm run kite:login, and the live page's Log in link (adapters/kite/live.js).
+ * @param {{ config: { apiKey: string, apiSecret: string, file: string }, file: string, requestToken: string,
+ *   fetchImpl?: typeof fetch, now?: () => number }} options
+ * @returns {Promise<{ result: object, record: object }>} the exchange result and the saved session record
+ */
+export async function saveLogin({ config, file, requestToken, fetchImpl = fetch, now = () => Date.now() }) {
+  const result = await exchangeRequestToken({ apiKey: config.apiKey, apiSecret: requireSecret(config), requestToken, fetchImpl });
+  const record = sessionRecord(result, now());
+  saveSession(file, record);
+  return { result, record };
+}
+
 export async function main({ env = process.env, print = console.log, fetchImpl = fetch } = {}) {
   const config = loadConfig(env);
-  const secret = requireSecret(config);
+  requireSecret(config);
   const file = sessionFile(env);
   const { done } = await startCallbackServer({
     port: config.port,
     onRequestToken: async (requestToken) => {
-      const result = await exchangeRequestToken({ apiKey: config.apiKey, apiSecret: secret, requestToken, fetchImpl });
-      const record = sessionRecord(result, Date.now());
-      saveSession(file, record);
+      const { result, record } = await saveLogin({ config, file, requestToken, fetchImpl });
       return `Logged in to Kite as ${result.userName ?? result.userId ?? 'your account'}. Session valid until ${record.expiresAt}.`;
     },
   });

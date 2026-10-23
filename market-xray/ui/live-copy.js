@@ -14,6 +14,7 @@ export const LIVE_COPY = Object.freeze({
 
   // One line for each state of the Kite stream, as the local server reports it.
   feed: Object.freeze({
+    loggedOut: 'Not logged in to Kite · prices start once you log in',
     idle: 'Kite stream not started',
     connecting: 'Kite stream connecting',
     open: (time) => `Kite stream connected · last message ${time}`,
@@ -24,6 +25,7 @@ export const LIVE_COPY = Object.freeze({
     sessionExpired: 'Kite session expired · run npm run kite:login, then restart npm run live',
     serverLost: 'Local server not reachable · is npm run live still running?',
     universeOutdated: 'Watched list is from another day · restart npm run live after npm run kite:universe',
+    universeNewest: (date) => `Watched list of ${date}, the newest saved · today's replaces it once npm run kite:universe builds it after 09:00`,
   }),
 
   // The day's status comes from observed trading, never from a holiday list.
@@ -110,7 +112,7 @@ export const LIVE_COPY = Object.freeze({
     credit: 'Chart: KLineChart (Apache-2.0)',
     noEngine: 'The chart engine (vendor/klinecharts.js) did not load.',
   }),
-  nav: Object.freeze({ label: 'Pages', markets: 'Markets', screener: 'Screener', strategies: 'Strategies', paper: 'Paper trading and reports' }),
+  nav: Object.freeze({ label: 'Pages', markets: 'Markets', screener: 'Screener', strategies: 'Strategies', paper: 'Paper trading and reports', login: 'Log in to Kite' }),
   // The watchlist beside the chart: the latest seal's calls, each with a sparkline of its daily closes.
   watchlist: Object.freeze({
     title: 'Watchlist',

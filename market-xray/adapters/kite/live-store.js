@@ -57,17 +57,19 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
  * Create the live store for one universe day.
  * @param {{ universe: any, instruments: { equities: Map<string, object>, futures: Map<string, object> }, registry: object,
  *   clock: { now: () => number }, log?: (line: string) => void, budget?: typeof BUILD,
- *   buildRecord?: (kind: string, input: object) => { ok: boolean } }} options
- *   buildRecord defaults to live-map's buildLiveRecord; tests may wrap it.
+ *   buildRecord?: (kind: string, input: object) => { ok: boolean }, asOf?: number | string | null }} options
+ *   buildRecord defaults to live-map's buildLiveRecord; tests may wrap it. asOf (default now) is the instant the
+ *   universe's tokens are checked against: npm run live passes the universe's own date to show the newest universe
+ *   before today's is built, and that store reads universe_outdated and takes no price.
  */
-export function createLiveStore({ universe, instruments, registry, clock, log = (line) => console.log(line), budget = BUILD, buildRecord = buildLiveRecord } = /** @type {any} */ ({})) {
+export function createLiveStore({ universe, instruments, registry, clock, log = (line) => console.log(line), budget = BUILD, buildRecord = buildLiveRecord, asOf = null } = /** @type {any} */ ({})) {
   if (!isObject(universe) || !Array.isArray(universe.members)) throw new TypeError('createLiveStore needs a parsed universe snapshot');
   if (!isObject(instruments) || !(instruments.equities instanceof Map) || !(instruments.futures instanceof Map)) {
     throw new TypeError('createLiveStore needs instruments: { equities, futures } from universeInstruments()');
   }
   if (!isObject(clock) || typeof clock.now !== 'function') throw new TypeError('createLiveStore needs a clock with now()');
-  // Throws snapshot_date unless the universe is today's: its tokens are valid only on its date.
-  const tokens = tokenIndex(universe, clock.now());
+  // Throws snapshot_date unless the universe is asOf's (by default today's): its tokens are valid only on its date.
+  const tokens = tokenIndex(universe, asOf ?? clock.now());
   const stocks = new Map();
   const order = [];
   const byToken = new Map();

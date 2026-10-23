@@ -41,7 +41,7 @@ const REQUIRED_KEYS = Object.freeze(['v', 'asOf', 'registry', 'policy', 'feed', 
 /** The record kinds the live server sends for a stock, one slot each. */
 const LIVE_KINDS = Object.freeze(['Quote', 'LiquiditySnapshot', 'InstrumentContext']);
 const HISTORY_KIND = 'HistoricalMatchSet';
-const FEED_STATES = Object.freeze(['idle', 'connecting', 'open', 'waiting', 'stopped', 'failed', 'session_expired']);
+const FEED_STATES = Object.freeze(['logged_out', 'idle', 'connecting', 'open', 'waiting', 'stopped', 'failed', 'session_expired']);
 const DAY_STATUSES = Object.freeze(['session', 'closed', 'unknown']);
 const CONNECTIONS = Object.freeze(['observed', 'not_connected']);
 const TEXT_CAP = 80;
@@ -141,6 +141,7 @@ function readFeed(where, value) {
     state: oneOfAt(where, 'feed.state', value.state, FEED_STATES),
     dayStatus: oneOfAt(where, 'feed.dayStatus', value.dayStatus, DAY_STATUSES),
     restOnly: booleanAt(where, 'feed.restOnly', value.restOnly, false),
+    waitsForToday: booleanAt(where, 'feed.waitsForToday', value.waitsForToday, false),
     sessionExpired: booleanAt(where, 'feed.session.expired', session.expired, false),
     attempt: value.attempt === undefined || value.attempt === null ? null : countAt(where, 'feed.attempt', value.attempt),
     lastMessageMs: instantAt(where, 'feed.lastMessageAt', value.lastMessageAt),
@@ -487,6 +488,7 @@ const timeText = (ms, asOfMs) => formatTimeRelative(ms, asOfMs);
 
 function feedLine(feed, asOfMs) {
   const F = LIVE_COPY.feed;
+  if (feed.state === 'logged_out') return F.loggedOut;
   if (feed.state === 'session_expired' || feed.sessionExpired) return F.sessionExpired;
   if (feed.restOnly) return F.restOnly;
   switch (feed.state) {
@@ -507,7 +509,9 @@ function headerOf(feed, universeDate, asOfMs) {
     feed: feedLine(feed, asOfMs),
     day: LIVE_COPY.day[feed.dayStatus],
     clock: skew !== null && Math.abs(skew) > CLOCK_SKEW_LIMIT_MS ? LIVE_COPY.clockSkew(formatCount(Math.round(Math.abs(skew) / 1000))) : null,
-    outdated: universeDate === istDate(asOfMs) ? null : LIVE_COPY.feed.universeOutdated,
+    // Until prices start, the server shows the newest universe and switches to today's once built; a running one needs a restart.
+    outdated: universeDate === istDate(asOfMs) ? null : (feed.waitsForToday ? LIVE_COPY.feed.universeNewest(formatDate(universeDate)) : LIVE_COPY.feed.universeOutdated),
+    login: feed.state === 'logged_out',
   };
 }
 

@@ -22,7 +22,7 @@ On real data, 15 Oct 2026:
 - Migration 002 is applied to Supabase; `storage:check` passes with RLS on 8/8 tables.
 - The launchd morning job runs from `~/code/Financeblockscanner` with `MX_STORE=supabase`.
 - **First live seal:** data day 14 Oct, sealed 13:18 IST, hash verified, coverage 213/213, with 5 buying and 5 selling calls. That morning had no login, so the chain was run by hand after 13:13.
-- `npm run live -- --store supabase` lists the latest seal's calls with live prices, at http://127.0.0.1:4175/ui/live.html. `--tailnet-host` opens it privately on your own phone through Tailscale.
+- `npm run live -- --store supabase` lists the latest seal's calls with live prices, at http://127.0.0.1:4175/ui/live.html. Without a Kite session it opens logged out with the calls and a Log in to Kite link, and prices start after the login with no restart. `--tailnet-host` opens it privately on your own phone through Tailscale.
 - A public demo on synthetic data only is at https://market-xray-demo.netlify.app.
 - Zones based in September read `tick_unknown` until D's 10-session window is all in October (about D = 16 Oct), because `data/kite` begins on 12 Oct.
 

@@ -52,10 +52,10 @@ function extraRows(n) {
   return { nse, nfo };
 }
 
-/** The sealed synthetic universe of a date: SYN&CO, SYN-AUTO, SYNA and SYNM, plus `extra` members SYNZAA, … when asked. */
-export function syntheticUniverse(date = '2026-10-12', { extra = 0 } = {}) {
+/** The sealed synthetic universe of a date: SYN&CO, SYN-AUTO, SYNA and SYNM, plus `extra` members SYNZAA, … when asked, less the stocks `without` futures (dropped from F&O). */
+export function syntheticUniverse(date = '2026-10-12', { extra = 0, without = [] } = {}) {
   const more = extraRows(extra);
-  const day = dayOf({ date, nse: [...NSE_ROWS, EXTRA_EQ, ...more.nse], nfo: [...NFO_ROWS, EXTRA_FUT, ...more.nfo] });
+  const day = dayOf({ date, nse: [...NSE_ROWS, EXTRA_EQ, ...more.nse], nfo: [...NFO_ROWS, EXTRA_FUT, ...more.nfo].filter((r) => !without.includes(r.name)) });
   return sealUniverse(buildUniverse(day, { builtAt: `${date}T20:20:00+05:30` }));
 }
 

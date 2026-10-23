@@ -5,7 +5,7 @@
 import { makeLocalStore } from '../../adapters/storage/local-store.js';
 import { universeRowFor, barsFingerprint } from '../../adapters/kite/daily-bars.js';
 import { writeListFiles } from '../../adapters/kite/files.js';
-import { MEMBERS, SESSIONS, memberRows, makeClock, syntheticUniverse } from './fake-kite.js';
+import { MEMBERS, SESSIONS, candlesFrom, memberRows, makeClock, syntheticUniverse } from './fake-kite.js';
 import { NSE_ROWS, NFO_ROWS, csvOf } from './kite-lists.js';
 import { weekdaySessions } from './history-builders.js';
 import { testTempDir } from './no-network.js';
@@ -29,6 +29,11 @@ function rowsOf(k, through, baseDate) {
     rows.push({ date, open, high, low, close, volume: 1000000 });
   }
   return rows;
+}
+
+/** Kite day candles of every member through `through`, by token, the same rows the store is seeded with. */
+export function candlesThrough(through, baseDate = '2026-10-07') {
+  return Object.fromEntries(MEMBERS.map((m, k) => [String(m.token), candlesFrom(rowsOf(k, through, baseDate))]));
 }
 
 /** Write every member's bars through `through` as series `version`, fetched at 08:30 IST the next weekday (as bars:fetch leaves them). */

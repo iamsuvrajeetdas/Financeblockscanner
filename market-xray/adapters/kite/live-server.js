@@ -4,8 +4,10 @@
 // `tailscale serve` forwards it, so the account holder's own devices reach it privately.
 // With a callsProvider, payloads also carry the latest sealed calls, each with its Now price,
 // and the stock's own result in that seal.
-// Requests with a foreign Host (421) or Origin (403), cross-site fetches of /api/* (403)
-// and any method but GET (405) are refused. Payloads carry observed records as JSON, the
+// With a login hook, /kite/login sends a click on the page's Log in link to Kite's login
+// (only from this computer: Kite redirects to 127.0.0.1).
+// Requests with a foreign Host (421) or Origin (403), cross-site fetches of /api/* and
+// /kite/login (403) and any method but GET (405) are refused. Payloads carry observed records as JSON, the
 // feed and coverage state, and the stock's cached past comparison and daily bars read through
 // an injected history provider; they never carry a key or a token. Nothing is written.
 import { createServer } from 'node:http';
@@ -58,6 +60,8 @@ const BASE_HEADERS = Object.freeze({
 });
 const API_HEADERS = Object.freeze({ ...BASE_HEADERS, 'Cache-Control': 'no-store' });
 const SAME_SITE = Object.freeze(['same-origin', 'none']);
+/** The page's Log in link. */
+export const LOGIN_PATH = '/kite/login';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const instantOrNull = (ms) => (Number.isSafeInteger(ms) && ms >= 0 ? formatIstInstant(ms) : null);
@@ -93,7 +97,10 @@ function checkJson(check, withSymbol) {
   return out;
 }
 
-/** The feed part of a payload. `feed.status()` gives the stream status plus restOnly, sessionExpiresAtMs and clockSkewMs. */
+/**
+ * The feed part of a payload. `feed.status()` gives the stream status (logged_out before a Kite login) plus restOnly,
+ * sessionExpiresAtMs, clockSkewMs and waitsForToday (prices have not started: the server switches to today's universe once built).
+ */
 function feedJson(feed, nowMs, dayStatus) {
   const f = feed && typeof feed.status === 'function' ? feed.status() : { state: 'idle' };
   const expiresMs = Number.isSafeInteger(f.sessionExpiresAtMs) ? f.sessionExpiresAtMs : null;
@@ -105,6 +112,7 @@ function feedJson(feed, nowMs, dayStatus) {
     lastMessageAt: instantOrNull(f.lastMessageAt),
     lastError: cleanText(f.lastError),
     restOnly: f.restOnly === true,
+    waitsForToday: f.waitsForToday === true,
     session: { expiresAt: instantOrNull(expiresMs), expired: f.state === 'session_expired' || (expiresMs !== null && nowMs >= expiresMs) },
     clockSkewMs: Number.isSafeInteger(f.clockSkewMs) ? f.clockSkewMs : null,
     dayStatus,
@@ -227,14 +235,16 @@ function withoutSecrets(text, secrets) {
  * @param {{ root?: string, store: object, feed?: object, clock?: { now: () => number }, registry: object,
  *   policyFor?: (nowMs: number) => object, historyProvider?: { connected: boolean, forSymbol: (symbol: string) => Promise<object | null>,
  *   latestFinalBarDate: () => Promise<string | null>, barsFor?: (symbol: string, from: string) => Promise<object[]> } | null,
- *   callsProvider?: { latest: () => Promise<object | null> } | null,
+ *   callsProvider?: { latest: () => Promise<object | null> } | null, login?: (() => Promise<string | null>) | null,
  *   host?: string, port?: number, tailnetHost?: string | null, sse?: typeof SSE,
  *   setIntervalImpl?: Function, clearIntervalImpl?: Function, secrets?: string[], log?: (line: string) => void }} options
+ *   login gives where /kite/login sends the browser (Kite's login, or back to the page), or null when no login can complete.
+ *   secrets is read on every response, so a token added later is stripped too.
  * @returns {{ listen: () => Promise<{ port: number }>, close: () => Promise<void> }}
  */
 export function createLiveServer(options = /** @type {any} */ ({})) {
   const {
-    root = ROOT, store, feed, clock = { now: () => Date.now() }, registry, policyFor = () => ({ ...PROPOSED_POLICY }), historyProvider = null, callsProvider = null,
+    root = ROOT, store, feed, clock = { now: () => Date.now() }, registry, policyFor = () => ({ ...PROPOSED_POLICY }), historyProvider = null, callsProvider = null, login = null,
     host = LIVE_HOST, port = LIVE_PORT, tailnetHost = null, sse = SSE, setIntervalImpl = (fn, ms) => setInterval(fn, ms),
     clearIntervalImpl = (id) => clearInterval(id), secrets = [], log = (line) => console.error(line),
   } = options;
@@ -419,6 +429,7 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
       res.end();
       return undefined;
     }
+    if (path === LOGIN_PATH && login !== null) return sendLogin(req, res, hostHeader);
     for (const route of STATIC_ROUTES) {
       const match = route.pattern.exec(path);
       if (match !== null) return sendFile(res, route, match[1], match[2]);
@@ -450,6 +461,22 @@ export function createLiveServer(options = /** @type {any} */ ({})) {
       return undefined;
     }
     return sendJson(res, 404, { error: 'not_found' });
+  }
+
+  /**
+   * A click on the page's Log in link: a top-level navigation from this page or typed in (never an image, a fetch or
+   * another site), on this computer, since Kite redirects to 127.0.0.1. The answer is never cached.
+   */
+  async function sendLogin(req, res, hostHeader) {
+    const site = req.headers['sec-fetch-site'];
+    const mode = req.headers['sec-fetch-mode'];
+    if ((site !== undefined && !SAME_SITE.includes(site)) || (mode !== undefined && mode !== 'navigate')) return sendJson(res, 403, { error: 'not_a_login_click' });
+    if (hostHeader === tailnetHost) return sendJson(res, 403, { error: 'login_on_this_computer' });
+    const location = await login();
+    if (typeof location !== 'string') return sendJson(res, 503, { error: 'login_unavailable' });
+    res.writeHead(302, { ...API_HEADERS, Location: location });
+    res.end();
+    return undefined;
   }
 
   /** Listen on 127.0.0.1 (port 0 picks a free port). */

@@ -2,12 +2,14 @@
 // npm run bars:fetch -- --store local|supabase [--dry-run] [--symbols A,B] [--reconcile]
 //
 // Final Kite day candles for every stock of the universe into the chosen store,
-// read-only towards Kite. A candle for session D is kept only when retrieved at or
-// after 08:00 IST on D+1. Each stock is planned as a backfill (no series yet), an
-// incremental fetch with a 14-day overlap, a reconcile over the whole window (weekly,
-// or when the overlap shows a restatement) or a skip. A restated series is written as
-// a new version; a bar Kite stops returning is kept and marked missing in source, but
-// an answer that leaves out every stored bar of its window (or more than 5%) is refused.
+// read-only towards Kite, and by its saved token for every stock with an unfinished
+// call that has left the universe (NSE drops some stocks from F&O at an expiry). A
+// candle for session D is kept only when retrieved at or after 08:00 IST on D+1. Each
+// stock is planned as a backfill (no series yet), an incremental fetch with a 14-day
+// overlap, a reconcile over the whole window (weekly, or when the overlap shows a
+// restatement) or a skip. A restated series is written as a new version; a bar Kite
+// stops returning is kept and marked missing in source, but an answer that leaves out
+// every stored bar of its window (or more than 5%) is refused.
 // After the stocks, Kite's previous close (/quote/ohlc) marks the latest stored close
 // matches, differs or unchecked, for stocks whose latest bar is the latest stored
 // session and whose fetch did not fail. Every run is logged; a rerun is idempotent and
@@ -22,12 +24,14 @@ import { dayDiff, formatDate, istDate, istParts, parseInstant } from '../../src/
 import { formatCount } from '../../src/text.js';
 import { addDays } from '../../src/exact.js';
 import { barRowsFingerprint } from '../../src/bars.js';
+import { RULE_SET } from '../../src/rule-sets.js';
+import { coinDraw } from '../../src/ledger.js';
 import { AdapterError } from '../errors.js';
 import { readStorageAck } from '../storage/ack.js';
 import { openHistoryStore, openSupabaseStore } from '../storage/store.js';
 import { loadConfig, sessionFile } from './config.js';
 import { loadSession } from './session.js';
-import { UNIVERSE_DIR, latestUniverseDate, readUniverseSnapshot } from './files.js';
+import { UNIVERSE_DIR, coinU, latestUniverseDate, readUniverseSnapshot } from './files.js';
 import { memberInstrumentKey } from './universe.js';
 import { KITE_HIST_LIMITS, QUOTE_OHLC_LIMITS, closeCheckFor, fetchDayCandles, fetchQuoteOhlc, makePacer, parseDayCandles } from './candles.js';
 
@@ -252,6 +256,34 @@ function universeFor(D, dir) {
   });
 }
 
+/**
+ * The stocks of unfinished calls outside the universe, as members fetched by their saved token (bar_series.instrument_token):
+ * every stock of either arm's calls in the frozen rule set's seals whose latest call has fewer than horizonSessions stored
+ * bars after its data day, so its exit close is still to come. A stock that leaves F&O stays listed in the cash market
+ * under the same token (expected; first seen at the 27 Oct 2026 expiry).
+ */
+async function unfinishedCallMembers(store, inUniverse, print) {
+  if (typeof store.getSeals !== 'function' || RULE_SET.constantsHash === null) return [];
+  const latest = new Map();
+  for (const s of await store.getSeals({ ruleSetId: `rs-${RULE_SET.constantsHash.slice(0, 12)}` })) {
+    const seal = JSON.parse(s.sealJson);
+    const coin = coinDraw({ seal, u: (i) => coinU(s.hash, i) });
+    for (const symbol of [...seal.buying, ...seal.selling].map((c) => c.symbol).concat(coin.buying, coin.selling)) {
+      if (!inUniverse.has(symbol)) latest.set(symbol, seal.dataDate);
+    }
+  }
+  const keyOf = (symbol) => `NSE:EQ:${symbol}:EQ`;
+  const states = latest.size === 0 ? new Map() : await store.getSeriesStates({ instrumentKeys: [...latest.keys()].map(keyOf) });
+  const out = [];
+  for (const [symbol, D] of latest) {
+    const state = states.get(keyOf(symbol));
+    if (state === undefined) { print(`${symbol}: an unfinished call outside the universe, but no stored series gives its token`); continue; }
+    const { bars } = await store.getBars({ instrumentKey: keyOf(symbol), from: addDays(D, 1) });
+    if (bars.length < RULE_SET.constants['call-swing-1'].horizonSessions) out.push({ symbol, series: 'EQ', equity: { instrumentToken: state.instrumentToken } });
+  }
+  return out;
+}
+
 /** A read-only store with nothing in it, for a dry run that names no store. */
 const EMPTY_VIEW = Object.freeze({
   kind: 'none', where: 'no store chosen: every stock plans a backfill', warnings: Object.freeze([]),
@@ -308,6 +340,9 @@ export async function main({
   const members = universe.members.filter((m) => args.symbols === null || args.symbols.includes(m.symbol))
     .slice().sort((a, b) => (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0));
   if (unknownSymbols.length > 0) print(`Not in universe-${universe.date}: ${unknownSymbols.join(', ')}`);
+  const extra = (await unfinishedCallMembers(store, known, print)).filter((m) => args.symbols === null || args.symbols.includes(m.symbol));
+  if (extra.length > 0) print(`Also fetched for their unfinished calls, outside universe-${universe.date}: ${extra.map((m) => m.symbol).join(', ')}`);
+  members.push(...extra);
   const planCtx = { D, endDate, asOfMs, forceReconcile: args.reconcile, historyDays };
 
   if (args.dryRun) {

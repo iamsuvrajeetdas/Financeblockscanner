@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { request } from 'node:http';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   SOURCE_IDS, PROPOSED_POLICY, makeInstrument, makeQuote, makeLiquiditySnapshot, makeInstrumentContext, makeSourceRegistry, unavailable, reviveRecord, formatPrice,
@@ -20,13 +20,13 @@ import { addDays } from '../src/exact.js';
 import { FIXTURE_HISTORY } from '../src/history-fixtures.js';
 import { HISTORY_RULE_VERSION } from '../src/comparison-definition.js';
 import {
-  LIVE_HOST, LIVE_PORT, SSE, HISTORY_CACHE_MS, LIVE_PAYLOAD_VERSION, CHART_BARS, CHART_SPAN_DAYS, createLiveServer, livePayload, cleanText, missingHistory,
+  LIVE_HOST, LIVE_PORT, SSE, HISTORY_CACHE_MS, LIVE_PAYLOAD_VERSION, CHART_BARS, CHART_SPAN_DAYS, LOGIN_PATH, createLiveServer, livePayload, cleanText, missingHistory,
 } from '../adapters/kite/live-server.js';
-import { main, parseArgs, liveConnections, historyProviderFor, callsProviderFor } from '../adapters/kite/live.js';
+import { main, parseArgs, liveConnections, historyProviderFor, callsProviderFor, WAIT_CHECK_MS } from '../adapters/kite/live.js';
 import { createLiveStore, BUILD } from '../adapters/kite/live-store.js';
 import { readLivePayload, buildLiveView } from '../ui/live-model.js';
 import { LIVE_COPY } from '../ui/live-copy.js';
-import { sessionFile } from '../adapters/kite/config.js';
+import { sessionFile, loginUrl } from '../adapters/kite/config.js';
 import { saveSession } from '../adapters/kite/session.js';
 import { writeListFiles, readListDay, sealUniverse, writeUniverseSnapshot } from '../adapters/kite/files.js';
 import { buildUniverse } from '../adapters/kite/universe.js';
@@ -176,16 +176,29 @@ async function countListens(fn) {
 const cliEnv = () => ({ MARKET_XRAY_CONFIG_DIR: testTempDir('cfg-'), KITE_API_KEY: KEY });
 const writeSession = (env, expiresAt) => saveSession(sessionFile(env), { userId: 'AB1234', userName: 'Test User', accessToken: ACCESS, loginTime: '2026-10-13T03:00:00.000Z', expiresAt });
 
-/** Synthetic lists of 13 Oct and the sealed universe built from them, in fresh folders. */
-function cliFolders() {
-  const dataDir = testTempDir('kite-');
-  const universeDir = testTempDir('universe-');
+/** Synthetic lists of `date` (13 Oct by default) and the sealed universe built from them, in fresh folders or the given ones. */
+function cliFolders(date = DATE, { dataDir = testTempDir('kite-'), universeDir = testTempDir('universe-') } = {}) {
   const { nse, nfo } = liveListRows();
-  for (const [exchange, rows] of [['NSE', nse], ['NFO', nfo]]) writeListFiles({ dir: dataDir, exchange, text: csvOf(rows), retrievedAt: '2026-10-13T09:30:00+05:30' });
-  const read = readListDay(dataDir, DATE);
+  for (const [exchange, rows] of [['NSE', nse], ['NFO', nfo]]) writeListFiles({ dir: dataDir, exchange, text: csvOf(rows), retrievedAt: `${date}T09:30:00+05:30` });
+  const read = readListDay(dataDir, date);
   assert.ok(read.ok);
-  writeUniverseSnapshot(sealUniverse(buildUniverse(read.day, { builtAt: '2026-10-13T09:31:00+05:30' })), universeDir);
+  writeUniverseSnapshot(sealUniverse(buildUniverse(read.day, { builtAt: `${date}T09:31:00+05:30` })), universeDir);
   return { dataDir, universeDir };
+}
+
+/** A port nothing listens on now, for the login helper (KITE_REDIRECT_PORT takes no 0). */
+async function freePort() {
+  const probe = net.createServer();
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+/** setIntervalImpl for main: every timer is kept, never run, so a test runs one when it wants. */
+function heldIntervals() {
+  const intervals = [];
+  return { intervals, setIntervalImpl: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; }, clearIntervalImpl: () => {} };
 }
 
 function spyWebSocket() {
@@ -324,7 +337,7 @@ test('SERVE-4 /api/stock returns the payload with revivable records, no-store, 4
     assert.deepEqual(body.policy, { ...PROPOSED_POLICY });
     assert.deepEqual(body.feed, {
       state: 'open', since: '2026-10-13T10:44:00+05:30', attempt: 0, nextRetryAt: null, lastMessageAt: '2026-10-13T10:44:59.500+05:30',
-      lastError: 'Kite said: bad token ***', restOnly: false, session: { expiresAt: '2026-10-14T06:00:00+05:30', expired: false }, clockSkewMs: 120, dayStatus: 'session',
+      lastError: 'Kite said: bad token ***', restOnly: false, waitsForToday: false, session: { expiresAt: '2026-10-14T06:00:00+05:30', expired: false }, clockSkewMs: 120, dayStatus: 'session',
     });
     assert.deepEqual(body.universe, {
       date: DATE, stocks: 2, withQuote: 1, withBook: 1, withFutures: 1,
@@ -422,7 +435,7 @@ test(`SERVE-6 '/' redirects to /ui/live.html`, async () => {
   });
 });
 
-test('SERVE-7 the CLI names npm run kite:login, then kite:instruments and kite:universe, then unknown symbols, before any socket or server', async () => {
+test('SERVE-7 the CLI names npm run kite:login for --once, then kite:instruments and kite:universe, then unknown symbols, before any socket or server', async () => {
   assert.deepEqual(parseArgs([]), { symbols: [], port: 4175, stream: true, once: false, store: null, tailnetHost: null });
   assert.deepEqual(parseArgs(['--symbols', 'syna, m&m,,SYNA', '--port', '5000', '--no-stream', '--once', '--store', 'local']),
     { symbols: ['SYNA', 'M&M'], port: 5000, stream: false, once: true, store: 'local', tailnetHost: null });
@@ -443,20 +456,29 @@ test('SERVE-7 the CLI names npm run kite:login, then kite:instruments and kite:u
   const results = [];
   const listens = await countListens(async () => {
     const env = cliEnv();
-    results.push(await run(env, empty));
+    results.push(await run(env, empty, ['--once']));
     assert.ok(lines.at(-1).includes('run npm run kite:login'), lines.at(-1));
     writeSession(env, '2026-10-13T00:30:00.000Z');
-    results.push(await run(env, empty));
+    results.push(await run(env, empty, ['--once']));
     assert.match(lines.at(-1), /expired .*run npm run kite:login/);
+    // Without --once no session is no reason to stop (the page opens logged out); no universe at all is.
+    results.push(await run(env, empty));
+    assert.match(lines.at(-3), /expired .*run npm run kite:login/);
+    assert.deepEqual(lines.slice(-2), ['No watched universe for 2026-10-13.', 'run npm run kite:instruments, then npm run kite:universe']);
     writeSession(env, new Date(EXPIRES).toISOString());
     results.push(await run(env, empty));
     assert.equal(lines.at(-1), 'run npm run kite:instruments, then npm run kite:universe');
     assert.equal(lines.at(-2), 'No watched universe for 2026-10-13.');
+    // --once reads today's prices, so the newest universe of another day does not do.
+    results.push(await main({ argv: ['--once'], env, print: (line) => lines.push(line), nowMs: Date.parse('2026-10-14T05:00:00+05:30'),
+      fetchImpl: fakeKiteFetch(fetches), WebSocketImpl: SpyWebSocket, ...cliFolders() }));
+    assert.equal(lines.at(-2), 'No watched universe for 2026-10-14.');
     results.push(await run(env, cliFolders(), ['--symbols', 'SYNA,NOPE,zzz']));
     assert.equal(lines.at(-1), 'Not in the watched universe of 2026-10-13: NOPE, ZZZ');
   });
   assert.deepEqual(results, [
-    { ok: false, reason: 'session' }, { ok: false, reason: 'session' }, { ok: false, reason: 'instruments' }, { ok: false, reason: 'symbols', unknown: ['NOPE', 'ZZZ'] },
+    { ok: false, reason: 'session' }, { ok: false, reason: 'session' }, { ok: false, reason: 'instruments' }, { ok: false, reason: 'instruments' },
+    { ok: false, reason: 'instruments' }, { ok: false, reason: 'symbols', unknown: ['NOPE', 'ZZZ'] },
   ]);
   assert.deepEqual([listens.length, made.length, fetches.length], [0, 0, 0], 'no server, socket or Kite request');
   for (const line of lines) assert.ok(!line.includes(ACCESS) && !line.includes(KEY), 'no secret is printed');
@@ -857,4 +879,152 @@ test('SERVE-18 data/board.json, which npm run calls writes, is served as JSON, s
     }
   });
   await withServer({ root: testTempDir('no-board-') }, async (port) => assert.equal((await get(port, '/data/board.json')).status, 404, 'before npm run calls writes it'));
+});
+
+test('SERVE-19 /kite/login sends a click on the page\'s Log in link to where the login hook says, never cached; another site, a fetch or an image, the tailnet name and no hook are refused', async () => {
+  assert.equal(LOGIN_PATH, '/kite/login');
+  const html = readFileSync(new URL('../ui/live.html', import.meta.url), 'utf8');
+  assert.ok(html.includes(`href="${LOGIN_PATH}"`), 'the page links to this route');
+  const calls = [];
+  let answer = 'https://kite.zerodha.com/connect/login?v=3&api_key=kitekey0abc123';
+  const name = 'mac.tail1234.ts.net';
+  await withServer({ tailnetHost: name, login: async () => { calls.push('login'); return answer; } }, async (port) => {
+    const click = { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-User': '?1' };
+    const res = await get(port, LOGIN_PATH, { headers: click });
+    assert.deepEqual([res.status, res.headers.location, res.headers['cache-control'], res.headers['referrer-policy']], [302, answer, 'no-store', 'no-referrer']);
+    assert.equal((await get(port, LOGIN_PATH)).status, 302, 'typed in, without Sec-Fetch headers');
+    for (const headers of [
+      { ...click, 'Sec-Fetch-Site': 'cross-site' }, { ...click, 'Sec-Fetch-Site': 'same-site' },
+      { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'image' }, { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors' },
+    ]) {
+      assert.deepEqual([(await get(port, LOGIN_PATH, { headers })).status, calls.length], [403, 2], JSON.stringify(headers));
+    }
+    assert.equal((await get(port, LOGIN_PATH, { headers: { ...click, Host: name } })).status, 403, 'Kite redirects to 127.0.0.1: a login works on this computer only');
+    assert.equal((await get(port, LOGIN_PATH, { headers: { Origin: 'http://evil.test' } })).status, 403);
+    assert.equal((await get(port, LOGIN_PATH, { method: 'POST' })).status, 405);
+    answer = null;
+    assert.deepEqual(JSON.parse((await get(port, LOGIN_PATH)).body), { error: 'login_unavailable' });
+    assert.equal(calls.length, 3);
+  });
+  await withServer({}, async (port) => assert.equal((await get(port, LOGIN_PATH)).status, 404, 'no login hook, no route'));
+});
+
+test('SERVE-20 without a session the page opens logged out with the sealed calls; its Log in link takes Kite\'s redirect in this process, and prices start without a restart', async () => {
+  const storeDir = testTempDir('store-');
+  const sealJson = JSON.stringify({
+    dataDate: '2026-10-12', sealedAt: '2026-10-13T03:18:33.331Z', ruleSetId: 'rs-720102371efd', prevHash: '0'.repeat(64), reasons: {},
+    buying: [{ rank: 1, symbol: 'SYNA', zoneLow: '680.00', zoneHigh: '689.00', baseDate: '2026-10-07', zoneDay: 3, close: '686', volumeRatioHundredths: 320 }], selling: [],
+  });
+  await makeLocalStore({ dir: storeDir, now: () => AFTER_HOURS }).putSeal({
+    ruleSetId: 'rs-720102371efd', dataDate: '2026-10-12', sealJson, hash: 'a'.repeat(64), prevHash: '0'.repeat(64), sealedAt: '2026-10-13T03:18:33.331Z',
+  });
+  const SECRET = 'kitesecret0abc456';
+  const env = { ...cliEnv(), KITE_API_SECRET: SECRET, KITE_REDIRECT_PORT: String(await freePort()), MX_STORE_DIR: storeDir };
+  const fetches = [];
+  const quote = fakeKiteFetch(fetches);
+  const fetchImpl = async (url, init) => {
+    if (url !== 'https://api.kite.trade/session/token') return quote(url, init);
+    fetches.push({ url, init });
+    return { ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success', data: { access_token: ACCESS, user_id: 'AB1234', user_name: 'Test User' } }) };
+  };
+  const { SpyWebSocket, made } = spyWebSocket();
+  const held = heldIntervals();
+  const lines = [];
+  const result = await main({
+    argv: ['--no-stream', '--store', 'local'], env, print: (line) => lines.push(line), nowMs: AFTER_HOURS, fetchImpl, WebSocketImpl: SpyWebSocket, ...cliFolders(),
+    listenPort: 0, setIntervalImpl: held.setIntervalImpl, clearIntervalImpl: held.clearIntervalImpl,
+  });
+  assert.equal(result.ok, true, lines.join('\n'));
+  try {
+    assert.ok(lines.includes('no Kite session yet: run npm run kite:login'), lines.join('\n'));
+    assert.ok(lines.some((line) => line.startsWith('Not logged in to Kite: use the page\'s Log in to Kite link')), lines.join('\n'));
+    const status = async () => {
+      const text = (await get(result.port, '/api/status')).body;
+      return { text, feed: JSON.parse(text).feed, header: buildLiveView(readLivePayload(text)).header };
+    };
+    const before = await status();
+    assert.deepEqual([before.feed.state, before.feed.waitsForToday, before.header.feed, before.header.login, before.header.outdated],
+      ['logged_out', true, LIVE_COPY.feed.loggedOut, true, null]);
+    const unasked = JSON.parse((await get(result.port, '/api/stock?symbol=SYNA')).body);
+    assert.deepEqual(unasked.registry.connections, { 'instrument-master': 'observed', 'daily-bars': 'observed' }, 'Kite is not asked before a login');
+    assert.deepEqual(unasked.stock.records.map((r) => r.reasonCode), ['not_connected', 'not_connected', 'not_connected'], 'source not connected, never no data');
+    assert.equal(buildLiveView(readLivePayload(unasked)).stock.chart.candles, null, 'no bars stored in this test');
+    let universe;
+    for (let n = 0; n < 200 && universe?.calls === undefined; n += 1) universe = JSON.parse((await get(result.port, '/api/universe')).body);
+    assert.deepEqual(universe.calls.rows.map((r) => [r.side, r.symbol, r.now]), [['buying', 'SYNA', null]], 'the latest seal\'s calls, with no price yet');
+    assert.deepEqual([fetches.length, held.intervals.map((t) => t.ms)], [0, [WAIT_CHECK_MS]], 'no Kite request and only the wait for a session');
+
+    const click = { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+    const sent = await get(result.port, LOGIN_PATH, { headers: click });
+    assert.deepEqual([sent.status, sent.headers.location], [302, loginUrl(KEY)]);
+    assert.equal((await get(result.port, LOGIN_PATH, { headers: click })).status, 302, 'a second click while the helper waits');
+    const redirect = await get(Number(env.KITE_REDIRECT_PORT), '/kite/callback?action=login&status=success&request_token=req12345abc');
+    assert.equal(redirect.status, 200);
+    assert.match(redirect.body, /Logged in to Kite\. Session valid until 2026-10-14T00:30:00\.000Z\./);
+    for (let n = 0; n < 200 && (await status()).feed.state === 'logged_out'; n += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const after = await status();
+    assert.deepEqual([after.feed.state, after.feed.restOnly, after.feed.waitsForToday, after.feed.session.expiresAt, after.header.login, after.header.feed],
+      ['idle', true, false, '2026-10-14T06:00:00+05:30', false, LIVE_COPY.feed.restOnly]);
+    assert.deepEqual(fetches.map((f) => new URL(f.url).pathname), ['/session/token', '/quote'], 'the token exchange, then the REST seed');
+    const saved = JSON.parse(readFileSync(sessionFile(env), 'utf8'));
+    assert.deepEqual([saved.accessToken, statSync(sessionFile(env)).mode & 0o777], [ACCESS, 0o600]);
+    const stock = (await get(result.port, '/api/stock?symbol=SYNA')).body;
+    assert.equal(reviveRecord(JSON.parse(stock).stock.records[0]).kind, 'Quote', 'prices started in the same process');
+    assert.deepEqual(Object.keys(JSON.parse(stock).registry.connections).sort(), ['daily-bars', 'depth', 'futures-quotes', 'instrument-master', 'quotes']);
+    assert.deepEqual(held.intervals.map((t) => t.ms), [WAIT_CHECK_MS, BUILD.cycleMs, BUILD.futuresPollMs, BUILD.restFallbackMs, BUILD.logEveryMs]);
+    assert.equal((await get(result.port, LOGIN_PATH, { headers: click })).headers.location, '/ui/live.html', 'once prices run the link goes back to the page');
+    for (const text of [before.text, after.text, stock, ...lines]) {
+      for (const secret of [ACCESS, KEY, SECRET]) assert.ok(!text.includes(secret), 'no key, secret or token in a payload or a printed line');
+    }
+  } finally {
+    await result.stop();
+  }
+  assert.equal(made.length, 0);
+});
+
+test('SERVE-21 before today\'s universe is built the page shows the newest saved one and says so; with a session and today\'s universe it switches to it and prices start', async () => {
+  const env = cliEnv();
+  const folders = cliFolders();
+  const fetches = [];
+  const held = heldIntervals();
+  const lines = [];
+  let now = Date.parse('2026-10-14T08:00:00+05:30');
+  const result = await main({
+    argv: ['--no-stream'], env, print: (line) => lines.push(line), nowMs: () => now, fetchImpl: fakeKiteFetch(fetches), WebSocketImpl: spyWebSocket().SpyWebSocket, ...folders,
+    listenPort: 0, setIntervalImpl: held.setIntervalImpl, clearIntervalImpl: held.clearIntervalImpl,
+  });
+  assert.equal(result.ok, true, lines.join('\n'));
+  try {
+    assert.ok(lines.includes('No watched universe for 2026-10-14 yet (npm run kite:universe builds it after 09:00): showing the newest, of 2026-10-13'), lines.join('\n'));
+    const read = async () => {
+      const text = (await get(result.port, '/api/stock?symbol=SYNA')).body;
+      return { payload: JSON.parse(text), view: buildLiveView(readLivePayload(text)) };
+    };
+    const shown = await read();
+    assert.deepEqual([shown.payload.universe.date, shown.payload.feed.state, shown.view.header.login], ['2026-10-13', 'logged_out', true]);
+    assert.equal(shown.view.header.outdated, "Watched list of 13 Oct 2026, the newest saved · today's replaces it once npm run kite:universe builds it after 09:00");
+    assert.deepEqual(shown.payload.stock.records.map((r) => r.reasonCode), ['not_connected', 'not_connected', 'not_connected'], 'no price on another day\'s tokens');
+    const wait = held.intervals.find((t) => t.ms === WAIT_CHECK_MS);
+
+    // A session saved by another helper (npm run kite:login, the morning job) is taken; today's universe is still missing.
+    writeSession(env, '2026-10-15T00:30:00.000Z');
+    await wait.fn();
+    const waiting = await read();
+    assert.deepEqual([waiting.payload.feed.state, waiting.payload.universe.date, waiting.view.header.login, fetches.length], ['idle', '2026-10-13', false, 0]);
+
+    // The morning job builds today's universe: the server switches to it and starts prices, no restart.
+    now = Date.parse('2026-10-14T09:45:00+05:30');
+    cliFolders('2026-10-14', folders);
+    await wait.fn();
+    assert.ok(lines.includes('kite-live: now watching the universe of 2026-10-14 · 3 stocks (reload the page for its list)'), lines.join('\n'));
+    const live = await read();
+    assert.deepEqual([live.payload.universe.date, live.payload.feed.waitsForToday, live.view.header.outdated], ['2026-10-14', false, null]);
+    assert.equal(JSON.parse((await get(result.port, '/api/universe')).body).date, '2026-10-14');
+    assert.deepEqual(fetches.map((f) => new URL(f.url).pathname), ['/quote'], 'one REST seed of today\'s universe');
+    await wait.fn();
+    assert.equal(fetches.length, 1, 'once prices run, the wait does nothing');
+  } finally {
+    await result.stop();
+  }
 });

@@ -10,6 +10,7 @@
 .site-nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; max-width: 90rem; margin: 0 auto; padding: 0 var(--gutter) 0.5rem; }
 .nav-link { padding: 0.375rem 0; color: var(--text); font-weight: 600; text-decoration: none; border-bottom: 0.125rem solid transparent; }
 .nav-link:hover, .nav-link:focus-visible { border-bottom-color: var(--mint); }
+.login-link { color: var(--mint); }
 
 /* The board: the watchlist beside the chart and the stock, stacked when narrow */
 .board { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.5rem; }

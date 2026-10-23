@@ -196,12 +196,16 @@ test('UI-44 live.html has the strict CSP with same-origin connections, no inline
       assert.match(html, new RegExp(`\\sid="${href.slice(1)}"`), `${href} is a place on this page`);
       continue;
     }
+    // The one server route: the live server sends a click on it to Kite's login (LOGIN_PATH in adapters/kite/live-server.js).
+    if (href === '/kite/login') continue;
     assert.match(href, /^[a-z0-9-]+\.(svg|css|html)$/, `${href} is a relative local file`);
     assert.ok(existsSync(new URL(href, UI)), `${href} exists`);
   }
   const anchors = [...html.matchAll(/<a\b([^>]*)>([^<]*)<\/a>/g)].map((m) => [m[1].match(/\shref="([^"]+)"/)[1], m[2]]);
   assert.deepEqual(anchors, [['#markets', LIVE_COPY.nav.markets], ['#calls', LIVE_COPY.nav.screener], ['#strategies', LIVE_COPY.nav.strategies],
-    ['board.html', LIVE_COPY.nav.paper], ['index.html', LIVE_COPY.demoLink]], 'the nav (one link to the Calls tab, no second ledger page) and the demo link');
+    ['board.html', LIVE_COPY.nav.paper], ['/kite/login', LIVE_COPY.nav.login], ['index.html', LIVE_COPY.demoLink]],
+  'the nav (one link to the Calls tab, no second ledger page, the Log in link) and the demo link');
+  assert.match(html, /<a class="nav-link login-link" id="login-link" href="\/kite\/login" hidden>/, 'the Log in link is hidden until a payload says the server is logged out');
   assert.match(html, new RegExp(`<nav class="site-nav" aria-label="${LIVE_COPY.nav.label}">`));
 
   const body = html.slice(html.indexOf('<body>'), html.indexOf('</body>'));
@@ -420,7 +424,7 @@ test('UI-48 the notice, time, feed, day and coverage lines', () => {
   assert.equal(viewOf(payload({ stock: null })).message, LIVE_COPY.pick);
   assert.equal(view.message, null);
   assert.deepEqual(view.header, {
-    when: '13 Oct 2026 · 11:02:05 IST', feed: 'Kite stream connected · last message 11:02:04', day: 'Trading day: trades seen today', clock: null, outdated: null,
+    when: '13 Oct 2026 · 11:02:05 IST', feed: 'Kite stream connected · last message 11:02:04', day: 'Trading day: trades seen today', clock: null, outdated: null, login: false,
   });
 
   const feedLine = (feed) => viewOf(payload({ stock: null, feed: { ...FEED, ...feed } })).header.feed;
@@ -434,6 +438,9 @@ test('UI-48 the notice, time, feed, day and coverage lines', () => {
   assert.equal(feedLine({ state: 'session_expired' }), LIVE_COPY.feed.sessionExpired);
   assert.equal(feedLine({ state: 'waiting', session: { expiresAt: T('06:00:00'), expired: true } }), LIVE_COPY.feed.sessionExpired);
   assert.equal(feedLine({ state: 'idle', restOnly: true }), 'Kite stream off · prices from periodic quote requests');
+  assert.equal(feedLine({ state: 'logged_out', restOnly: true }), 'Not logged in to Kite · prices start once you log in', 'logged out says so first');
+  const loggedOut = viewOf(payload({ stock: null, feed: { ...FEED, state: 'logged_out' } })).header;
+  assert.deepEqual([loggedOut.login, view.header.login], [true, false], 'the Log in link shows only while logged out');
 
   const dayLine = (dayStatus) => viewOf(payload({ stock: null, feed: { ...FEED, dayStatus } })).header.day;
   assert.deepEqual(['session', 'closed', 'unknown'].map(dayLine), [
@@ -448,6 +455,9 @@ test('UI-48 the notice, time, feed, day and coverage lines', () => {
   assert.equal(clock(-4400), "This computer's clock differs from Kite's by about 4 s; order books stamped after their arrival are rejected");
 
   assert.equal(viewOf(payload({ stock: null, universe: { ...UNIVERSE, date: '2026-10-12' } })).header.outdated, LIVE_COPY.feed.universeOutdated);
+  assert.equal(viewOf(payload({ stock: null, feed: { ...FEED, waitsForToday: true }, universe: { ...UNIVERSE, date: '2026-10-12' } })).header.outdated,
+    "Watched list of 12 Oct 2026, the newest saved · today's replaces it once npm run kite:universe builds it after 09:00", 'before prices start, the newest universe is named');
+  assert.equal(viewOf(payload({ stock: null, feed: { ...FEED, waitsForToday: true } })).header.outdated, null, "today's universe is not outdated");
 
   assert.deepEqual(view.coverage, {
     summary: '213 stocks watched · 211 with a current price · 2 excluded',
@@ -501,6 +511,11 @@ test('UI-49 renderLive builds the page with textContent only: sell rows high to 
   assert.equal(box.querySelector('.stock-symbol').textContent, 'HINDALCO');
   assert.equal(doc.getElementById('page').getAttribute('aria-busy'), 'false');
   assert.deepEqual(doc.getElementById('feed-status').children.map((p) => p.textContent), ['13 Oct 2026 · 11:02:05 IST', 'Kite stream connected · last message 11:02:04', 'Trading day: trades seen today']);
+  assert.equal(doc.getElementById('login-link').hidden, true, 'no Log in link with a session');
+  const loggedOut = new FakeLiveDocument();
+  renderLive(loggedOut, viewOf(payload({ feed: { ...FEED, state: 'logged_out' } })));
+  assert.equal(loggedOut.getElementById('login-link').hidden, false, 'the Log in link shows while the server has no session');
+  assert.equal(loggedOut.getElementById('feed-status').children[1].textContent, LIVE_COPY.feed.loggedOut);
   assert.equal(doc.getElementById('notice').textContent, LIVE_COPY.notice);
   assert.equal(doc.getElementById('coverage-summary').textContent, '213 stocks watched · 211 with a current price · 2 excluded');
   assert.deepEqual(doc.getElementById('coverage-body').children.map((p) => p.textContent).slice(-2), [LIVE_COPY.storageNote, LIVE_COPY.futuresUnitsNote]);
@@ -863,7 +878,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
     } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(LIVE_COPY);
-  assert.equal(out.length, 137, 'every string and both samples of every function');
+  assert.equal(out.length, 141, 'every string and both samples of every function');
   for (const s of out) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `live-copy.js "${s}" contains evidence wording "${word}"`);
     assert.doesNotMatch(s, /institutional/i, `live-copy.js "${s}"`);

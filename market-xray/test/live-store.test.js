@@ -250,7 +250,7 @@ test('LIVE-14 in an auction a price change without a newer trade keeps the old Q
   assert.deepEqual([quotes('SYNA').length, ignored()], [4, 3], 'the closing auction follows the same rule');
 });
 
-test('LIVE-15 the day is a session once half the stocks traded today; after IST midnight the store is outdated and builds nothing', () => {
+test('LIVE-15 the day is a session once half the stocks traded today; after IST midnight the store is outdated and builds nothing, as is one built to show the newest universe', () => {
   const { store, clock, builds } = makeStore({ start: at('10:00:00') });
   store.ingestFrame(frame([packetAt(SYNA, at('09:59:59'))]), at('10:00:00'));
   store.buildCycle();
@@ -274,6 +274,11 @@ test('LIVE-15 the day is a session once half the stocks traded today; after IST 
   assert.deepEqual(store.ingestRest(restResult(at('00:00:02', '2026-10-14'), { 'NSE:SYNA': restEntry() })), { applied: 0, missing: [] });
   assert.ok(store.summary().counts.universe_outdated >= 3);
   assert.throws(() => makeStore({ start: at('00:00:01', '2026-10-14') }), 'a store is never built on another day\'s universe');
+  // Unless asked, as npm run live does to show the newest universe before today's is built: it is outdated and takes nothing.
+  const shown = makeStore({ start: at('08:00:00', '2026-10-14'), asOf: '2026-10-13T00:00:00+05:30' }).store;
+  shown.buildCycle();
+  assert.deepEqual([shown.summary().date, shown.summary().state], [DATE, 'universe_outdated']);
+  assert.deepEqual(shown.ingestRest(restResult(at('08:00:01', '2026-10-14'), { 'NSE:SYNA': restEntry() })), { applied: 0, missing: [] });
 });
 
 test('LIVE-16 the live modules write nothing: no file writes, no store writes and no Supabase store', () => {

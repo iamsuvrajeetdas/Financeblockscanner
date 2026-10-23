@@ -60,9 +60,6 @@ export function sealHash(sealJson, prevHash) {
   return sha256Hex(`${sealJson}${prevHash}`);
 }
 
-/** The coin arm's i-th draw for a seal (src/ledger.js): the first 8 bytes of SHA-256 of `<hash>:<i>`, as a big-endian unsigned integer. */
-export const coinU = (hash, i) => BigInt(`0x${sha256Hex(`${hash}:${i}`).slice(0, 16)}`);
-
 /** SHA-256 of the rule set's canonical constants, and its id: 'rs-' plus the hash's first 12 hex characters. */
 export function ruleSetIdentity(ruleSet = RULE_SET) {
   const constantsHash = sha256Hex(canonicalJson(ruleSet.constants));
