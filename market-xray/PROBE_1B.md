@@ -122,3 +122,9 @@ Nothing else in `src/scan.js`, `src/calendar.js` or the seal path assumed Kite.
 | instruments-NSE-2026-10-16.csv | 213/213 |
 
 Every slab is covered: 34 members at ₹0.01, 67 at ₹0.05, 91 at ₹0.1, 9 at ₹0.5, 8 at ₹1 and 4 at ₹5. TICKS-1 keeps the lowest and highest close of each class as a golden test. Kite writes ticks as `0.01 0.05 0.1 0.5 1 5`, the same text as the slabs, so zones print at the same decimals on both chains. Not checked: a month with a tick change, because no list after October was saved. The review date (the last close of the previous month) matches October only.
+
+## T6 — corporate-action detector on real files (5 Dec 2026, eng review D17)
+
+`detectActions` (`src/corporate-actions.js`) with the `NSE_RULE_SET` thresholds (±15% lot match, 20% gap) was run on the real F&O and CM files of 27 → 30 Nov 2026, the only consecutive pair of F&O files downloaded. Result: 218 underlyings, 1 action, `TECHM split_or_bonus f = 1/2 (600 → 1,200)`. No false gap and no lot revision. The other large gaps T0 found that day (INTERARCH and others) are not F&O stocks, so they are outside the universe and not checked. CORP-1 keeps TECHM's real lines as a test.
+
+One rule was added to D17's as written: a lot change counts as a split only when the open is also nearer f than 1. Without it, a routine revision such as 600 → 550 (f ≈ 1.09) on a quiet day sits inside ±15% of f and would shift history by 9%. A lot change on a day with a gap over 20% that does not match f is a possible corporate action, not a revision, so a demerger that also moves the lot is excluded, not adjusted or kept. Not yet seen in a file: a demerger, rights issue or special dividend.

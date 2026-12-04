@@ -878,7 +878,7 @@ test('UI-52 lookup copy holds no evidence wording and never says institutional',
     } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(LIVE_COPY);
-  assert.equal(out.length, 141, 'every string and both samples of every function');
+  assert.equal(out.length, 142, 'every string and both samples of every function');
   for (const s of out) {
     for (const word of evidenceWords) assert.ok(!s.includes(word), `live-copy.js "${s}" contains evidence wording "${word}"`);
     assert.doesNotMatch(s, /institutional/i, `live-copy.js "${s}"`);
@@ -1023,7 +1023,7 @@ test('UI-59 Chart zone and Qualification come from the latest seal: a called sto
     const lines = viewOf(payload({ calls: { ...notCalled, reasons: { HINDALCO: { buying: { reason, rank: 2 }, selling: { reason } } } } })).stock.qualification.lines;
     assert.ok(lines[1].startsWith('Buying: ') && lines[2].startsWith('Selling: ') && !lines.join().includes('undefined'), reason);
   }
-  assert.deepEqual(Object.keys(LIVE_COPY.reasons).sort(), ['conflicting_zones', 'coverage', 'illiquid', 'no_zone', 'not_near_level', 'outside_shortlist', 'shortlisted', 'stock_error', 'tick_unknown', 'volume'],
+  assert.deepEqual(Object.keys(LIVE_COPY.reasons).sort(), ['conflicting_zones', 'corporate_action', 'coverage', 'illiquid', 'no_zone', 'not_near_level', 'outside_shortlist', 'shortlisted', 'stock_error', 'tick_unknown', 'volume'],
     'every reason src/scan.js gives');
 
   const elsewhere = viewOf(payload({ calls: { ...notCalled, reasons: { 'M&M': notCalled.reasons.HINDALCO } } }));

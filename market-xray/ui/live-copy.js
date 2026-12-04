@@ -83,6 +83,7 @@ export const LIVE_COPY = Object.freeze({
     outside_shortlist: (rank) => `passed every rule at rank ${rank}, but only the first five a side are called`,
     coverage: 'not checked: its recent daily bars are incomplete',
     stock_error: 'not checked: its daily bars failed a record check',
+    corporate_action: 'not checked: possible corporate action in its recent daily bars',
     illiquid: 'not called: median traded value below ₹10 crore a session',
     volume: 'not called: volume below 1.5 times its 20-session median',
     no_zone: 'not called: no active zone from the last 10 sessions',

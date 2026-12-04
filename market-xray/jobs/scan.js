@@ -34,7 +34,7 @@ const USAGE = 'npm run scan -- --store local|supabase [--dry-run]';
 const AREA = 'scan';
 /** The previous hash of a rule set's first seal. */
 export const GENESIS_HASH = '0'.repeat(64);
-const GATE_ORDER = Object.freeze(['shortlisted', 'outside_shortlist', 'coverage', 'stock_error', 'illiquid', 'volume', 'no_zone', 'tick_unknown',
+const GATE_ORDER = Object.freeze(['shortlisted', 'outside_shortlist', 'coverage', 'stock_error', 'corporate_action', 'illiquid', 'volume', 'no_zone', 'tick_unknown',
   'not_near_level', 'conflicting_zones']);
 
 const usage = (problem) => new AdapterError({ code: 'config_invalid', area: AREA, problem, hint: `Usage: ${USAGE}` });

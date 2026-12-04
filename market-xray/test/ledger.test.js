@@ -247,3 +247,24 @@ test('LEDGER-11 lateSealEntry next_auction (NSE chain, D14): an evening seal ent
   assert.deepEqual(run(nse, hs, hb, '2026-10-16', '2026-10-19T09:00:00+05:30'), run(RULE_SET.constants, hs, hb, '2026-10-16', '2026-10-19T09:00:00+05:30'),
     'morning seals settle identically under both');
 });
+
+test('LEDGER-12 voids (NSE chain, D17): a call open across a possible corporate action closes at the last valid close before it, labelled; one entering that day is not voided', () => {
+  const run = (voids) => callLedger({ asOf: '2026-10-26T09:00:00+05:30', seals: [
+    sealOf('2026-10-08', '2026-10-09T08:40:00+05:30', { buying: ['GAP', 'NOCLOSE'] }),
+    sealOf('2026-10-12', '2026-10-13T08:40:00+05:30', { selling: ['LATE'] }),
+  ], bars: {
+    GAP: barsOf('2026-10-23', { '2026-10-09': ['100.00', '102.00'], '2026-10-12': ['103.00', '104.00'], '2026-10-13': ['70.00', '71.00'] }),
+    NOCLOSE: barsOf('2026-10-23', { '2026-10-09': ['100.00', '102.00'], '2026-10-12': { open: '103.00', close: '104.00', closeCheck: 'differs' }, '2026-10-13': ['70.00', '71.00'] }),
+    LATE: barsOf('2026-10-23', { '2026-10-13': ['70.00', '71.00'] }),
+  }, calendar: calendarThrough('2026-10-23', '2026-10-26T09:00:00+05:30'), constants: RULE_SET.constants, costs: COSTS, ...(voids ? { voids } : {}) }).scanner.calls;
+  const voided = run({ GAP: ['2026-10-13'], NOCLOSE: ['2026-10-13'], LATE: ['2026-10-13'] });
+  assert.deepEqual(voided.map((c) => [c.symbol, c.status, c.exit.date, c.exit.auction, c.exit.price, c.exit.reason]), [
+    ['GAP', 'closed', '2026-10-12', 'close', '104.00', 'voided_corporate_action'],
+    ['NOCLOSE', 'closed', '2026-10-09', 'close', '102.00', 'voided_corporate_action'],
+    ['LATE', 'closed', '2026-10-19', 'close', '100.00', 'horizon'],
+  ]);
+  assert.equal(voided[0].returnPpm, 40000, 'settled at 104.00 from the 100.00 open, not at the gapped open');
+  const kept = run();
+  assert.deepEqual(kept.map((c) => c.exit.reason), ['horizon', 'horizon', 'horizon'], 'without voids nothing changes');
+  assert.deepEqual(kept[2], voided[2]);
+});

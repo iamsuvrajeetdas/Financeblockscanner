@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scanDay } from '../src/scan.js';
+import { coinDraw } from '../src/ledger.js';
 import { RULE_SET } from '../src/rule-sets.js';
 import { COSTS } from '../src/costs.js';
 import { buildSessionCalendar } from '../src/calendar.js';
@@ -160,4 +161,16 @@ test('SCAN-6 ranks compare vol × M2 in BigInt: volumes near 10^12 that Number a
   const { result } = scan([big('AAA', 500000000000, 1000000000001), big('BBB', 499999999999, 1000000000000)], { asOf: '2026-10-14T08:30:00+05:30' });
   assert.deepEqual(result.buying.map((c) => [c.rank, c.symbol, c.volumeRatioHundredths]), [[1, 'BBB', 200], [2, 'AAA', 200]],
     'BBB: 10^12 / (10^12 − 1) beats AAA: (10^12 + 1) / 10^12; a Number tie would have put AAA first by symbol');
+});
+
+test('SCAN-7 a stock flagged corporateAction reads corporate_action on both sides, still counts toward coverage and is left out of the coin pool', () => {
+  const sessions = sessionsOf(40, { end: '2026-10-13' });
+  const B = sessions[36];
+  const buyer = (symbol) => stock(symbol, sessions, { [B]: bullishBase(), [sessions[39]]: day('1010.00', 3000000) });
+  const { result } = scan([buyer('KEEP'), { ...buyer('GAPPED'), corporateAction: true }], { asOf: '2026-10-14T08:30:00+05:30' });
+  assert.deepEqual(result.buying.map((c) => c.symbol), ['KEEP']);
+  assert.deepEqual(reasonOf(result, 'GAPPED'), [{ reason: 'corporate_action' }, { reason: 'corporate_action' }]);
+  assert.deepEqual(result.coverage, { members: 2, withBar: 2 });
+  const coin = coinDraw({ seal: { buying: [{ symbol: 'KEEP' }], selling: [], reasons: result.reasons }, u: () => 0n });
+  assert.deepEqual(coin.buying, ['KEEP'], 'only KEEP is in the pool');
 });

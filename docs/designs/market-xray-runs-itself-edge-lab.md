@@ -1342,10 +1342,12 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Verify: slab ticks equal saved Kite lists for every overlapping month
   - Built 5 Dec 2026: src/ticks.js (`slabTick`, `slabTickSchedule`, `slabTicks`); `NSE_RULE_SET` (same zone and gate constants, `lateSealEntry: 'next_auction'`, `source-nse-1` with the slabs; unfrozen until after the backfill); `npm run scan` dispatches on `source-nse-1`: slab ticks and the NSE store chain. TICKS-1..4, SEAL-8; 574/574 in three time zones. Verify: 213/213 against all five October Kite lists (PROBE_1B.md, T5); October is the only overlapping month
   - Open: sealing with the NSE rule set needs `cutoffAt` (T8); `npm run replay` stays Kite-only
-- [ ] **T6 (P1, human: ~4h / CC: ~25min)** — corporate actions — Factor detection, back-adjustment, scaled/voided open calls
+- [x] **T6 (P1, human: ~4h / CC: ~25min)** — corporate actions — Factor detection, back-adjustment, scaled/voided open calls
   - Surfaced by: design step 3, O4 — D3, D17
   - Files: src/corporate-actions.js, test/corporate-actions.test.js
   - Verify: one test row per action type, plus TECHM 30 Nov (f = 0.5) from the real F&O lines
+  - Built 5 Dec 2026: src/corporate-actions.js (`detectActions`, `backAdjust`, `unavailableOn`); `corporate-actions-1` { lotMatchPct 15, gapPct 20 } in `NSE_RULE_SET`; scan reason `corporate_action` (left out of the coin pool); `callLedger` `voids` closes a call open across a possible corporate action at the last valid close (`voided_corporate_action`); a split needs no ledger change, since the ledger restates calls from back-adjusted bars. CORP-1..4, SCAN-7, LEDGER-12; 580/580 in three time zones. Real 27 → 30 Nov files: 1 action of 218 underlyings, TECHM f = 1/2 (PROBE_1B.md, T6)
+  - Changed from D17: a split also needs the open nearer f than 1, so a quiet small revision (600 → 550) is not read as a split; an unmatched lot change on a >20% gap is a possible corporate action, not a revision. Open: storing the detected actions, back-adjusting stored bars and passing `corporateAction`/`voids` from the store is T8's daily job
 - [ ] **T7 (P1, human: ~4h / CC: ~20min)** — nse — Point-in-time universe from listed F&O contracts, in an NSE universe format/rule that storedUniverse reads (the Kite format needs Kite lists and tokens — T1)
   - Surfaced by: R2-24, T1
   - Files: adapters/nse/archive.js, adapters/nse/universe.js, jobs/history.js, test/nse-archive.test.js

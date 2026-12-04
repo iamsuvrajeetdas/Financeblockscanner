@@ -49,8 +49,9 @@ export const RULE_SET = deepFreeze({
 /**
  * The NSE-sourced rule set (eng review D6, D7, D14): the same zone and gate constants, bars from the NSE
  * UDiFF files only (never stitched onto Kite bars, which differ in volume), ticks from NSE's price slabs,
- * and a seal written after the close auction enters at the next auction. A new rule set, not an edit of
- * rs-720102371efd. Unfrozen: it is frozen after the 400-session backfill, before its first seal.
+ * splits and bonuses from F&O lot changes, and a seal written after the close auction enters at the next
+ * auction. A new rule set, not an edit of rs-720102371efd. Unfrozen: it is frozen after the 400-session
+ * backfill, before its first seal.
  */
 export const NSE_RULE_SET = deepFreeze({
   constants: {
@@ -64,6 +65,9 @@ export const NSE_RULE_SET = deepFreeze({
       slabsBelow: ['250', '1000', '5000', '10000', '20000'],
       ticks: ['0.01', '0.05', '0.1', '0.5', '1', '5'],
     },
+    // src/corporate-actions.js (D17): a lot change matches a split or bonus when open ÷ previous close is within lotMatchPct% of
+    // old lot ÷ new lot; otherwise an open more than gapPct% from the previous close is a possible corporate action.
+    'corporate-actions-1': { lotMatchPct: 15, gapPct: 20 },
   },
   frozenAt: null,
   constantsHash: null,

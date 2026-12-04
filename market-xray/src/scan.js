@@ -52,10 +52,11 @@ export function dataDay(calendar) {
 
 /**
  * Scan the data day.
- * @param {{ asOf: string, calendar: object, stocks: { symbol: string, series?: object, error?: boolean }[],
+ * @param {{ asOf: string, calendar: object, stocks: { symbol: string, series?: object, error?: boolean, corporateAction?: boolean }[],
  *   ticks: Record<string, { from: string, tick: string | null }[]>, constants: object }} args
  *   calendar: the SessionCalendar of the usable series at asOf; stocks: one per universe member, with its
- *   DailyBarSeries, none (no bars) or error (its bars failed their check); ticks: each symbol's month tick
+ *   DailyBarSeries, none (no bars) or error (its bars failed their check), and corporateAction when a possible corporate
+ *   action lies in its lookback window (src/corporate-actions.js unavailableOn); ticks: each symbol's month tick
  *   schedule from the saved instrument lists, where a null tick marks dates no list covers (tick_unknown);
  *   constants: RULE_SET.constants.
  * @returns {{ dataDate: string, coverage: { members: number, withBar: number }, buying: object[], selling: object[],
@@ -83,7 +84,7 @@ export function scanDay(args) {
   let withBar = 0;
   const both = (reason) => ({ buying: { reason }, selling: { reason } });
 
-  for (const { symbol, series, error } of a.stocks) {
+  for (const { symbol, series, error, corporateAction } of a.stocks) {
     if (error) { reasons[symbol] = both('stock_error'); continue; }
     if (series === undefined) { reasons[symbol] = both('coverage'); continue; }
     try {
@@ -91,6 +92,7 @@ export function scanDay(args) {
       for (const bar of usableBars(series, asOfMs)) if (index.has(bar.date)) barAt[index.get(bar.date)] = bar;
       // Coverage counts D's bar even when its close differs; G1 then refuses that stock.
       if (barAt[kD] !== null || (series.excluded ?? []).some((e) => e.date === D && e.reason === 'close_differs')) withBar += 1;
+      if (corporateAction) { reasons[symbol] = both('corporate_action'); continue; }
       const m2Of = (k) => {
         const taken = baselineSessions(barAt, k, short, z.baselineSpanMax, z.baselineSessions);
         return taken === null ? null : { taken, m2: middles(taken.map((j) => barAt[j].volume)) };
