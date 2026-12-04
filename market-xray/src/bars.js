@@ -1,5 +1,7 @@
-// Final daily bars as exact decimals. A daily bar is final from 08:00 IST on the
-// next calendar day; earlier copies never enter a series. Source-adjusted prices
+// Final daily bars as exact decimals. A Kite day candle is final from 08:00 IST on
+// the next calendar day; a bar from NSE's published end-of-day file is final from the
+// 15:30 IST close of its own session (eng review D14), since the file exists only after
+// the session. Earlier copies never enter a series. Source-adjusted prices
 // are kept as the source sends them and never tick-checked; as-traded prices are
 // checked against the tick in force on the bar's own date.
 import { ContractError } from './errors.js';
@@ -16,8 +18,14 @@ const PROVENANCE = ['synthetic', 'observed'];
 
 export const PRICE_BASES = Object.freeze(['source_adjusted', 'as_traded']);
 export const MAX_BAR_SCALE = 8;
-/** A bar dated D is final at D + 1 day, 08:00 IST. */
-export const DAY_BAR_FINAL_AFTER = Object.freeze({ days: 1, hour: 8, minute: 0 });
+/** When a bar dated D is final, by source: D + days, at hour:minute IST. */
+export const BAR_FINALITY = Object.freeze({
+  next_day_0800: Object.freeze({ days: 1, hour: 8, minute: 0 }),
+  close_1530: Object.freeze({ days: 0, hour: 15, minute: 30 }),
+});
+export const DEFAULT_FINALITY = 'next_day_0800';
+/** A Kite bar dated D is final at D + 1 day, 08:00 IST. */
+export const DAY_BAR_FINAL_AFTER = BAR_FINALITY[DEFAULT_FINALITY];
 export const MAX_BARS = 2600;
 /**
  * Largest full-session volume of one bar, in shares: ten trillion, about a thousand times
@@ -28,10 +36,15 @@ export const MAX_BARS = 2600;
 export const MAX_BAR_VOLUME = 10000000000000;
 export const EXCLUSION_REASONS = Object.freeze(['close_differs', 'missing_in_source']);
 
-/** Epoch milliseconds from which the daily bar dated `barDate` is final. */
-export function barFinalAt(barDate) {
+/** Epoch milliseconds from which the daily bar dated `barDate` is final under a finality rule. */
+export function barFinalAt(barDate, finality = DEFAULT_FINALITY) {
   parseDate(barDate, { kind: KIND, field: 'barFinalAt' });
-  return istInstant(addDays(barDate, DAY_BAR_FINAL_AFTER.days), DAY_BAR_FINAL_AFTER.hour, DAY_BAR_FINAL_AFTER.minute);
+  const rule = Object.hasOwn(BAR_FINALITY, finality) ? BAR_FINALITY[finality] : null;
+  if (rule === null) {
+    throw new ContractError({ kind: KIND, field: 'finality', code: 'bad_enum', problem: 'unknown finality rule', got: finality,
+      expected: Object.keys(BAR_FINALITY).join(' or '), hint: 'Use next_day_0800 for Kite candles and close_1530 for NSE end-of-day files.' });
+  }
+  return istInstant(addDays(barDate, rule.days), rule.hour, rule.minute);
 }
 
 /**
@@ -127,7 +140,8 @@ function readExcluded(value, bars, id) {
 /**
  * A series of final daily bars for one cash stock.
  * @param {object} rawInput { id, instrument, interval:'day', priceBasis, bars:[{date, open, high, low, close, volume}],
- *   availableAt, sourceId, provenance, adjustmentNote?, excluded?:[{date, reason}], sourceRef? }
+ *   availableAt, sourceId, provenance, adjustmentNote?, excluded?:[{date, reason}], sourceRef?, finality? }
+ *   finality: a key of BAR_FINALITY; absent means next_day_0800 (Kite), and the record keeps no field.
  */
 export function makeDailyBarSeries(rawInput) {
   const { record, input } = historyInput(rawInput, KIND);
@@ -144,11 +158,14 @@ export function makeDailyBarSeries(rawInput) {
   out.priceBasis = oneOf(KIND, 'priceBasis', input.priceBasis, PRICE_BASES, id);
   out.bars = readBars(input, out.instrument, out.priceBasis, id);
   if (input.excluded !== undefined) out.excluded = readExcluded(input.excluded, out.bars, id);
+  if (input.finality !== undefined) out.finality = oneOf(KIND, 'finality', input.finality, Object.keys(BAR_FINALITY), id);
   out.availableAt = instant(KIND, 'availableAt', input.availableAt, id);
   const last = out.bars[out.bars.length - 1].date;
-  if (parseInstant(out.availableAt) < barFinalAt(last)) {
+  const finalMs = barFinalAt(last, out.finality);
+  if (parseInstant(out.availableAt) < finalMs) {
     throw new ContractError({ kind: KIND, field: 'availableAt', code: 'availability_before_event', problem: `available before the ${last} bar was final`, id,
-      got: out.availableAt, expected: `at or after ${addDays(last, 1)}T08:00:00+05:30`, hint: 'A daily bar is final from 08:00 IST the next day; drop bars that are not final.' });
+      got: out.availableAt, expected: `at or after ${new Date(finalMs).toISOString()}`,
+      hint: out.finality === undefined ? 'A daily bar is final from 08:00 IST the next day; drop bars that are not final.' : `Under ${out.finality} the bar is not final yet; drop it.` });
   }
   if (input.adjustmentNote !== undefined) out.adjustmentNote = safeText(KIND, 'adjustmentNote', input.adjustmentNote, id);
   out.sourceId = safeText(KIND, 'sourceId', input.sourceId, id);
@@ -200,5 +217,5 @@ export function barSeriesFingerprint(series) {
 /** The bars of a series that are final at `asOfMs`. */
 export function usableBars(series, asOfMs) {
   assertKind(series, KIND, 'usableBars', 'series');
-  return series.bars.filter((bar) => barFinalAt(bar.date) <= asOfMs);
+  return series.bars.filter((bar) => barFinalAt(bar.date, series.finality) <= asOfMs);
 }

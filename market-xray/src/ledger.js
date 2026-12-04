@@ -4,7 +4,9 @@
 // so a restated bar (a split during a hold) restates the results instead of showing a fake loss.
 // A call enters at the first full session on or after its seal's IST date: at the open when the
 // later of sealedAt and the insert time is before 09:00 IST, else at the close before 15:15 IST,
-// else never. It exits at the close of the 5th full session after D, or earlier at an opposite
+// else never; under a rule set whose call constants set lateSealEntry 'next_auction' (the NSE chain,
+// sealed in the evening, eng review D14), a seal after that day's close auction enters at the next
+// full session's first allowed auction instead. It exits at the close of the 5th full session after D, or earlier at an opposite
 // call's entry auction; a same-side call while it is open is a repeat and opens nothing. An
 // auction without a valid price (no bar, missing in source, or a close that differs) moves to the
 // next auction, labelled. With entryPrices, a labelled settlement over the same seals: every call
@@ -150,7 +152,10 @@ function settleArm(calls, ctx) {
     if (p < 0) continue;
     if (k.openBasisAllowed && c.at < istAt(days[p], k.openAuctionIst)) c.sched = 2 * p;
     else if (c.at < istAt(days[p], k.closeAuctionIst)) c.sched = 2 * p + 1;
-    else Object.assign(c.out, { status: 'not_entered', reason: 'auction_before_seal' });
+    else if (k.lateSealEntry === 'next_auction') {
+      // The next full session once it is final; until then the call waits.
+      if (p + 1 < days.length) c.sched = 2 * (p + 1) + (k.openBasisAllowed ? 0 : 1);
+    } else Object.assign(c.out, { status: 'not_entered', reason: 'auction_before_seal' });
   }
   const entryAtOf = (priceAt) => (at0930
     ? (c, x) => (x === c.sched ? ctx.entryPrices[c.symbol]?.[days[x >> 1]] ?? null : null)

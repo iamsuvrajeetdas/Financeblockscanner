@@ -16,9 +16,9 @@ import { fileURLToPath } from 'node:url';
 import { ContractError } from '../../src/errors.js';
 import { istDate, parseDate } from '../../src/time.js';
 import { AdapterError } from '../errors.js';
-import { MIGRATION_VERSION, TABLES } from './schema.js';
+import { chainOf } from './schema.js';
 import {
-  alreadySealed, barToRow, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
+  alreadySealed, barToRow, missedCutoff, purgeRefused, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
   isInstrumentKey, logToRow, makeCachedResult, makeRun, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun,
   rowToSeal, rowToSeries, rowToUniverse, runToRow, runningRun, sameUniverse, sealToRow, seriesConflict, seriesToRow, storeLocked, storedBars, toInstant,
   universeToRow, unknownRun,
@@ -50,12 +50,15 @@ function isKeyFolder(name) {
 }
 
 /**
- * @param {{ dir: string, now?: () => number, newId?: () => string,
+ * @param {{ dir: string, chain?: 'kite'|'nse', now?: () => number, newId?: () => string,
  *   faults?: { beforeRename?: (relativePath: string) => void } }} options
+ *   chain: which chain the folder holds (schema.js CHAINS); its bar source, seal cutoff and purge rule follow.
  *   faults is for tests only: beforeRename runs after a temporary file is written and before it replaces the real one.
  */
-export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults } = /** @type {any} */ ({})) {
+export function makeLocalStore({ dir, chain = 'kite', now = Date.now, newId = randomUUID, faults } = /** @type {any} */ ({})) {
   if (typeof dir !== 'string' || dir.trim() === '') throw new TypeError('makeLocalStore needs a folder');
+  const profile = chainOf(chain);
+  const { migration: MIGRATION_VERSION, tables: TABLES } = profile;
   const root = resolve(dir);
   if (existsSync(join(root, 'kite'))) {
     throw new AdapterError({
@@ -305,7 +308,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
   }
 
   function writeBars(key, version, bars) {
-    const rows = [...bars].sort((a, b) => (a.sessionDate < b.sessionDate ? -1 : 1)).map((bar) => barToRow(key, version, bar));
+    const rows = [...bars].sort((a, b) => (a.sessionDate < b.sessionDate ? -1 : 1)).map((bar) => barToRow(key, version, bar, { source: profile.barSource }));
     writeJson(barsRel(key, version), rows);
   }
 
@@ -341,7 +344,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
 
   async function appendBars({ state, bars = [] } = /** @type {any} */ ({})) {
     const s = makeSeriesState(state);
-    const listed = storedBars(bars);
+    const listed = storedBars(bars, { source: profile.barSource });
     const all = readSeries();
     const stored = all.find((x) => x.instrumentKey === s.instrumentKey) ?? null;
     if (stored === null) throw seriesConflict(`no series is stored for ${s.instrumentKey}; write its first version with replaceSeries`);
@@ -355,7 +358,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
 
   async function replaceSeries({ state, bars = [] } = /** @type {any} */ ({})) {
     const s = makeSeriesState(state);
-    const listed = storedBars(bars);
+    const listed = storedBars(bars, { source: profile.barSource });
     ensureVersion();
     const all = readSeries();
     const stored = all.find((x) => x.instrumentKey === s.instrumentKey) ?? null;
@@ -466,6 +469,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
 
   async function putSeal(input) {
     const row = sealToRow(input);
+    checkCutoff(row);
     ensureVersion();
     // The same two keys as call_seals: (rule set, data day) and (rule set, previous hash).
     if (readSeals(row.rule_set_id).some((s) => s.dataDate === row.data_date || s.prevHash === row.prev_hash)) throw alreadySealed(row.rule_set_id, row.data_date);
@@ -481,6 +485,15 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
 
   async function getSeals({ ruleSetId } = /** @type {any} */ ({})) {
     return readSeals(checkRuleSetId(ruleSetId));
+  }
+
+  /** The NSE chain's seals need a cutoff and are refused after it, as migration 003's trigger does by the database clock (D9). */
+  function checkCutoff(row) {
+    const has = row.cutoff_at !== undefined;
+    if (has !== (profile.name === 'nse')) {
+      throw new TypeError(profile.name === 'nse' ? 'an NSE chain seal needs cutoffAt' : 'a Kite chain seal has no cutoffAt');
+    }
+    if (has && now() > Date.parse(row.cutoff_at)) throw missedCutoff(row.data_date, row.cutoff_at);
   }
 
   // ---------- maintenance ----------
@@ -571,6 +584,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
    */
   async function purgeAll({ confirm } = /** @type {any} */ ({})) {
     if (confirm !== 'delete-all') throw new TypeError("purgeAll needs { confirm: 'delete-all' }");
+    if (profile.name === 'nse') throw purgeRefused();
     const out = { call_seals: 0, computed_results: 0, daily_bars: 0, bar_series: 0, universe_snapshots: 0, fetch_log: 0, fetch_runs: 0 };
     if (!isStore()) return out;
     const nowIso = new Date(now()).toISOString();
@@ -593,7 +607,7 @@ export function makeLocalStore({ dir, now = Date.now, newId = randomUUID, faults
   }
 
   return Object.freeze({
-    kind: 'local', where, warnings: Object.freeze([]), dir: root,
+    kind: 'local', chain: profile.name, where, warnings: Object.freeze([]), dir: root,
     ready, beginRun, renewLease, finishRun, getRun, putUniverseSnapshot, getUniverseSnapshot, getSeriesStates, getBars, appendBars, replaceSeries,
     markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, prune, status, securityReport, latestBarSession, purgeAll,
   });

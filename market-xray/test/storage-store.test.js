@@ -9,7 +9,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { join } from 'node:path';
 import { makeLocalStore } from '../adapters/storage/local-store.js';
 import { makeSupabaseStore } from '../adapters/storage/supabase-store.js';
-import { openHistoryStore, STORE_KINDS, DEFAULT_STORE_DIR, localStoreDir } from '../adapters/storage/store.js';
+import { openHistoryStore, STORE_KINDS, DEFAULT_STORE_DIR, DEFAULT_NSE_STORE_DIR, localStoreDir } from '../adapters/storage/store.js';
+import { loadSeries, storedUniverse, NSE_ADJUSTMENT_NOTE, ADJUSTMENT_NOTE } from '../jobs/history.js';
+import { universeRowFor } from '../adapters/kite/daily-bars.js';
+import { syntheticUniverse } from './_support/fake-kite.js';
+import { NSE_TABLES } from '../adapters/storage/schema.js';
 import { caveatHash } from '../adapters/storage/ack.js';
 import { main as purgeMain } from '../adapters/storage/purge.js';
 import { makePostgrestClient } from '../adapters/supabase/postgrest.js';
@@ -383,4 +387,96 @@ test('STORE-13 purge deletes only files the local store names: a folder without 
   assert.deepEqual(readdirSync(join(dir, 'bars', 'misc')), ['v1.json'], 'a folder that is not an encoded key is not the store\'s');
   assert.deepEqual(readdirSync(join(dir, 'universe')), ['v1.json.tmp-1-deadbeef'], 'only temporary files of store-named files are deleted');
   for (const [table, n] of Object.entries((await store.status()).counts)) if (table !== 'schema_migrations') assert.equal(n, 0, table);
+});
+
+test('STORE-22 NSE chain (D7, D14): its own folder, bars stored as nse-udiff and final the same evening, Kite bars still refused before 08:00 next day', async () => {
+  assert.equal(localStoreDir({ chain: 'nse' }), process.env.MX_NSE_STORE_DIR);
+  assert.notEqual(localStoreDir({ chain: 'nse' }), localStoreDir());
+  assert.match(DEFAULT_NSE_STORE_DIR, /data\/store-nse\/$/);
+  assert.throws(() => localStoreDir({ chain: 'bse' }), TypeError);
+  const opened = await openHistoryStore({ kind: 'local', chain: 'nse' });
+  assert.equal(opened.chain, 'nse');
+  assert.equal((await openHistoryStore({ kind: 'local' })).chain, 'kite');
+
+  const clock = makeClock(); // 22:00 IST on 12 Oct
+  const dir = join(tempDir('mx-nse-'), 'store');
+  const nse = makeLocalStore({ dir, chain: 'nse', now: clock.now });
+  const bars = barsFor(['2026-10-09', '2026-10-12']);
+  await nse.replaceSeries({ state: stateFor('HINDALCO', bars), bars });
+  const row = JSON.parse(readFileSync(join(dir, 'bars', encodeURIComponent('NSE:EQ:HINDALCO:EQ'), 'v1.json'), 'utf8'))[1];
+  assert.deepEqual([row.session_date, row.source, row.source_version], ['2026-10-12', 'nse-udiff', 'nse-udiff-1']);
+  const early = barsFor(['2026-10-12'], { firstRetrievedAt: '2026-10-12T09:59:00.000Z', retrievedAt: '2026-10-12T09:59:00.000Z' });
+  await assert.rejects(nse.replaceSeries({ state: stateFor('ITC', early), bars: early }), /final only from 15:30 IST on its own session/);
+
+  const kite = makeLocalStore({ dir: join(tempDir('mx-kite-'), 'store'), now: clock.now });
+  await assert.rejects(kite.replaceSeries({ state: stateFor('HINDALCO', bars), bars }), /final only from 08:00 IST on the next calendar day/);
+  assert.equal(kite.chain, 'kite');
+});
+
+test('STORE-23 NSE chain seals (D9, D11, D21): cutoffAt required and checked, refused after it, no purge; Kite seals take no cutoff', async () => {
+  const clock = makeClock('2026-10-13T02:00:00.000Z'); // 07:30 IST on 13 Oct
+  const nse = makeLocalStore({ dir: join(tempDir('mx-nse-'), 'store'), chain: 'nse', now: clock.now });
+  const cutoffAt = '2026-10-13T03:15:00.000Z'; // 08:45 IST on 13 Oct
+  await assert.rejects(nse.putSeal(sealInput('2026-10-12', '0'.repeat(64), 'a')), /needs cutoffAt/);
+  for (const bad of ['2026-10-13T03:16:00.000Z', '2026-10-12T03:15:00.000Z', '2026-10-20T03:15:00.000Z']) {
+    await assert.rejects(nse.putSeal(sealInput('2026-10-12', '0'.repeat(64), 'a', { cutoffAt: bad })), (e) => e.code === 'time_order' && /08:45 IST/.test(e.message));
+  }
+  await nse.putSeal(sealInput('2026-10-09', '0'.repeat(64), 'a', { cutoffAt: '2026-10-16T03:15:00.000Z' }));
+  const [stored] = await nse.getSeals({ ruleSetId: 'rs-0123456789ab' });
+  assert.equal(stored.cutoffAt, '2026-10-16T03:15:00.000Z');
+  assert.equal(stored.insertedAt, clock.iso());
+
+  clock.set('2026-10-13T03:15:00.001Z');
+  await rejectsCode(nse.putSeal(sealInput('2026-10-12', 'a'.repeat(64), 'b', { cutoffAt })), 'missed_cutoff');
+  await assert.rejects(nse.putSeal(sealInput('2026-10-12', 'a'.repeat(64), 'b', { cutoffAt })), /Data day 2026-10-12 missed the cutoff/);
+  await rejectsCode(nse.purgeAll({ confirm: 'delete-all' }), 'permission_denied');
+  assert.equal((await nse.getSeals({ ruleSetId: 'rs-0123456789ab' })).length, 1, 'nothing purged');
+
+  const kite = makeLocalStore({ dir: join(tempDir('mx-kite-'), 'store'), now: clock.now });
+  await assert.rejects(kite.putSeal(sealInput('2026-10-12', '0'.repeat(64), 'a', { cutoffAt })), /has no cutoffAt/);
+  await kite.putSeal(sealInput('2026-10-12', '0'.repeat(64), 'a'));
+  assert.equal((await nse.status()).migration, '003');
+  assert.equal((await kite.status()).migration, '002');
+});
+
+test('STORE-24 Supabase NSE chain: market_xray_nse, migration 003, the trigger\'s cutoff refusal becomes missed_cutoff, no purge', async () => {
+  const sent = [];
+  const answer = { schema_migrations: [{ version: '001' }, { version: '002' }, { version: '003' }] };
+  const client = {
+    host: 'example.supabase.co',
+    selectAll: async (table) => answer[table] ?? [],
+    insert: async (table, rows) => {
+      sent.push({ table, rows });
+      const { AdapterError } = await import('../adapters/errors.js');
+      throw new AdapterError({ code: 'http_error', area: 'Supabase POST call_seals', status: 400, pgCode: 'P0001', problem: 'Data day 2026-10-13 missed the cutoff 2026-10-13 08:45:00+05:30' });
+    },
+  };
+  const store = makeSupabaseStore({ client, chain: 'nse' });
+  assert.match(store.where, /schema market_xray_nse$/);
+  assert.deepEqual(await store.ready(), { migration: '003' });
+  await rejectsCode(store.putSeal(sealInput('2026-10-13', 'a'.repeat(64), 'b', { cutoffAt: '2026-10-14T03:15:00.000Z' })), 'missed_cutoff');
+  assert.deepEqual(Object.keys(sent[0].rows[0]), [...NSE_TABLES.call_seals.columns].filter((c) => c !== 'inserted_at'));
+  await assert.rejects(store.putSeal(sealInput('2026-10-13', 'a'.repeat(64), 'b')), /needs cutoffAt/);
+  await rejectsCode(store.purgeAll({ confirm: 'delete-all' }), 'permission_denied');
+  await rejectsCode(makeSupabaseStore({ client, chain: 'kite' }).ready(), 'migration_mismatch');
+});
+
+test('STORE-25 NSE series read back final at the close and labelled as NSE prices, not "adjusted by Kite"', async () => {
+  const clock = makeClock(); // 22:00 IST on 12 Oct
+  const nse = makeLocalStore({ dir: join(tempDir('mx-nse-'), 'store'), chain: 'nse', now: clock.now });
+  const kite = makeLocalStore({ dir: join(tempDir('mx-kite-'), 'store'), now: clock.now });
+  const dates = weekdays('2026-09-01', 29); // through Fri 9 Oct, final for both chains at 22:00 IST on 12 Oct
+  for (const store of [nse, kite]) {
+    const bars = barsFor(dates);
+    const { barRowsFingerprint } = await import('../src/bars.js');
+    const fingerprint = barRowsFingerprint(bars.map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume })));
+    await store.replaceSeries({ state: stateFor('SYNA', bars, { fingerprint }), bars });
+    await store.putUniverseSnapshot(universeRowFor(syntheticUniverse('2026-10-12'), 'synthetic'));
+  }
+  const read = async (store) => (await loadSeries(store, await storedUniverse(store, '2026-10-12'), clock.now())).series.get('SYNA');
+  const ns = await read(nse);
+  assert.deepEqual([ns.finality, ns.adjustmentNote], ['close_1530', NSE_ADJUSTMENT_NOTE]);
+  assert.doesNotMatch(ns.adjustmentNote, /Kite/);
+  const ks = await read(kite);
+  assert.deepEqual([Object.hasOwn(ks, 'finality'), ks.adjustmentNote], [false, ADJUSTMENT_NOTE]);
 });

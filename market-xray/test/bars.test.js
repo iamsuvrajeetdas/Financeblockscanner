@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  decimalFromFloat, makeDailyBarSeries, barRowsFingerprint, barSeriesFingerprint, barFinalAt, usableBars, MAX_BAR_SCALE, MAX_BAR_VOLUME, PRICE_BASES, DAY_BAR_FINAL_AFTER,
+  decimalFromFloat, makeDailyBarSeries, barRowsFingerprint, barSeriesFingerprint, barFinalAt, usableBars, MAX_BAR_SCALE, MAX_BAR_VOLUME, PRICE_BASES, DAY_BAR_FINAL_AFTER, BAR_FINALITY,
 } from '../src/bars.js';
 import { reviveHistoryRecord } from '../src/comparison.js';
 import { isRegistered } from '../src/registry.js';
@@ -127,4 +127,24 @@ test('BARS-7 a series survives JSON through reviveHistoryRecord; futures are ref
   expectCode(assert, () => makeDailyBarSeries(input({ instrument: futInstrumentInput() })), 'bad_enum');
   expectCode(assert, () => reviveHistoryRecord(JSON.stringify({ ...JSON.parse(JSON.stringify(series)), kind: 'Quote' })), 'bad_enum');
   expectCode(assert, () => reviveHistoryRecord('{not json'), 'bad_type');
+});
+
+test('BARS-8 per-source finality (eng review D14): NSE end-of-day bars are final at the 15:30 IST close of their own day; Kite bars stay 08:00 IST next day', () => {
+  assert.deepEqual(BAR_FINALITY, { next_day_0800: { days: 1, hour: 8, minute: 0 }, close_1530: { days: 0, hour: 15, minute: 30 } });
+  assert.equal(DAY_BAR_FINAL_AFTER, BAR_FINALITY.next_day_0800);
+  assert.equal(barFinalAt('2026-10-09'), Date.parse('2026-10-10T08:00:00+05:30'));
+  assert.equal(barFinalAt('2026-10-09', 'close_1530'), Date.parse('2026-10-09T15:30:00+05:30'));
+  expectContractCode(assert, () => barFinalAt('2026-10-09', 'tomorrow'), 'bad_enum');
+
+  const evening = '2026-10-09T19:37:00+05:30';
+  expectContractCode(assert, () => makeDailyBarSeries(input({ availableAt: evening })), 'availability_before_event');
+  const nse = makeDailyBarSeries(input({ availableAt: evening, finality: 'close_1530' }));
+  assert.equal(nse.finality, 'close_1530');
+  assert.deepEqual(usableBars(nse, Date.parse(evening)).map((b) => b.date), ['2026-10-08', '2026-10-09'], 'the day is usable the same evening');
+  expectContractCode(assert, () => makeDailyBarSeries(input({ availableAt: '2026-10-09T15:00:00+05:30', finality: 'close_1530' })), 'availability_before_event');
+  expectContractCode(assert, () => makeDailyBarSeries(input({ finality: 'whenever' })), 'bad_enum');
+  const kite = makeDailyBarSeries(input());
+  assert.equal(Object.hasOwn(kite, 'finality'), false, 'a Kite series keeps no finality field');
+  assert.deepEqual(usableBars(kite, Date.parse('2026-10-10T07:59:00+05:30')).map((b) => b.date), ['2026-10-08']);
+  assert.equal(barSeriesFingerprint(nse), barSeriesFingerprint(kite), 'finality is not part of the bar fingerprint');
 });

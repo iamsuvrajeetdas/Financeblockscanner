@@ -40,7 +40,7 @@ const fields = (required, optional) => Object.freeze({ required: Object.freeze(r
 export const HISTORY_RECORD_FIELDS = Object.freeze({
   DailyBarSeries: fields(
     ['id', 'instrument', 'interval', 'priceBasis', 'bars', 'availableAt', 'sourceId', 'provenance'],
-    ['adjustmentNote', 'excluded', 'sourceRef']),
+    ['adjustmentNote', 'excluded', 'sourceRef', 'finality']),
   PriceVolumeEvent: fields(
     ['id', 'instrument', 'sessionDate', 'sessionIndex', 'seriesFingerprint', 'calendarFingerprint', 'ruleVersion', 'observation', 'features',
       'availableAt', 'sourceId', 'provenance'],

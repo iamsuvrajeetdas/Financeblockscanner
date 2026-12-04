@@ -5,9 +5,9 @@
 import { randomUUID } from 'node:crypto';
 import { istDate, parseDate } from '../../src/time.js';
 import { AdapterError } from '../errors.js';
-import { MIGRATION_VERSION, SCHEMA, TABLES } from './schema.js';
+import { chainOf } from './schema.js';
 import {
-  alreadySealed, barToRow, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
+  alreadySealed, barToRow, missedCutoff, purgeRefused, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
   logToRow, makeCachedResult, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun, rowToSeal, rowToSeries,
   rowToUniverse, runToRow, runningRun, sameUniverse, sealToRow, seriesConflict, seriesToRow, storeLocked, storedBars, summarizeSizes, toInstant, universeToRow,
   unknownRun,
@@ -15,14 +15,17 @@ import {
 import { IN_LIST_MAX } from '../supabase/postgrest.js';
 
 const eq = (column, value) => ({ column, op: 'eq', value });
-const cols = (table) => [...TABLES[table].columns];
 
 /**
- * @param {{ client: import('../supabase/postgrest.js').PostgrestClient, now?: () => number,
+ * @param {{ client: import('../supabase/postgrest.js').PostgrestClient, chain?: 'kite'|'nse', now?: () => number,
  *   warnings?: readonly { code: string, text: string }[], newId?: () => string }} options
+ *   chain: which schema the client points at (schema.js CHAINS); the client must be made with that schema.
  */
-export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId = randomUUID } = /** @type {any} */ ({})) {
+export function makeSupabaseStore({ client, chain = 'kite', now = Date.now, warnings = [], newId = randomUUID } = /** @type {any} */ ({})) {
   if (!client || typeof client.selectAll !== 'function') throw new TypeError('makeSupabaseStore needs a PostgREST client');
+  const profile = chainOf(chain);
+  const { schema: SCHEMA, migration: MIGRATION_VERSION, tables: TABLES } = profile;
+  const cols = (table) => [...TABLES[table].columns];
   const where = `Supabase · ${client.host} · schema ${SCHEMA}`;
   const frozenWarnings = Object.freeze([...warnings].map((w) => Object.freeze({ code: w.code, text: w.text })));
 
@@ -171,11 +174,11 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
 
   async function appendBars({ state, bars = [] } = /** @type {any} */ ({})) {
     const s = makeSeriesState(state);
-    const list = storedBars(bars);
+    const list = storedBars(bars, { source: profile.barSource });
     const stored = await stateOf(s.instrumentKey);
     if (stored === null) throw seriesConflict(`no series is stored for ${s.instrumentKey}; write its first version with replaceSeries`);
     if (stored.currentVersion !== s.currentVersion) throw seriesConflict(`the stored version of ${s.instrumentKey} is ${stored.currentVersion}, not ${s.currentVersion}`);
-    const rows = list.map((bar) => barToRow(s.instrumentKey, s.currentVersion, bar));
+    const rows = list.map((bar) => barToRow(s.instrumentKey, s.currentVersion, bar, { source: profile.barSource }));
     await client.upsert('daily_bars', rows, { onConflict: TABLES.daily_bars.key, columns: cols('daily_bars') });
     await client.upsert('bar_series', [seriesToRow(s)], { onConflict: TABLES.bar_series.key, columns: cols('bar_series') });
     return { written: rows.length };
@@ -183,14 +186,14 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
 
   async function replaceSeries({ state, bars = [] } = /** @type {any} */ ({})) {
     const s = makeSeriesState(state);
-    const list = storedBars(bars);
+    const list = storedBars(bars, { source: profile.barSource });
     const stored = await stateOf(s.instrumentKey);
     const next = stored === null ? 1 : stored.currentVersion + 1;
     if (s.currentVersion !== next) throw seriesConflict(`replacing ${s.instrumentKey} needs version ${next}, not ${s.currentVersion}`);
     const key = s.instrumentKey;
     // Leftovers of a failed attempt at this version (never visible to readers) go first.
     await client.remove('daily_bars', { filters: [eq('instrument_key', key), { column: 'series_version', op: 'gte', value: next }] });
-    const rows = list.map((bar) => barToRow(key, next, bar));
+    const rows = list.map((bar) => barToRow(key, next, bar, { source: profile.barSource }));
     await client.insert('daily_bars', rows, { columns: cols('daily_bars') });
     await client.upsert('bar_series', [seriesToRow(s)], { onConflict: TABLES.bar_series.key, columns: cols('bar_series') });
     const { deleted } = await client.remove('daily_bars', { filters: [eq('instrument_key', key), { column: 'series_version', op: 'lt', value: next }] });
@@ -252,11 +255,16 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
 
   async function putSeal(input) {
     const row = sealToRow(input);
+    if ((row.cutoff_at !== undefined) !== (profile.name === 'nse')) {
+      throw new TypeError(profile.name === 'nse' ? 'an NSE chain seal needs cutoffAt' : 'a Kite chain seal has no cutoffAt');
+    }
     try {
       await client.insert('call_seals', [row], { columns: Object.keys(row) });
     } catch (error) {
       // The primary key (rule set, data day) or the unique (rule set, previous hash).
       if (error instanceof AdapterError && error.pgCode === '23505') throw alreadySealed(row.rule_set_id, row.data_date);
+      // Migration 003's trigger, by the database clock (D9).
+      if (error instanceof AdapterError && error.pgCode === 'P0001' && /missed the cutoff/.test(error.message)) throw missedCutoff(row.data_date, row.cutoff_at);
       throw error;
     }
     return { written: 1 };
@@ -307,6 +315,7 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
 
   async function purgeAll({ confirm } = /** @type {any} */ ({})) {
     if (confirm !== 'delete-all') throw new TypeError("purgeAll needs { confirm: 'delete-all' }");
+    if (profile.name === 'nse') throw purgeRefused();
     const nowIso = new Date(now()).toISOString();
     const live = (await runningRows()).filter((r) => r.leaseUntil >= nowIso);
     if (live.length > 0) throw storeLocked(live[0].job, live[0]);
@@ -330,7 +339,7 @@ export function makeSupabaseStore({ client, now = Date.now, warnings = [], newId
   }
 
   return Object.freeze({
-    kind: 'supabase', where, warnings: frozenWarnings,
+    kind: 'supabase', chain: profile.name, where, warnings: frozenWarnings,
     ready, beginRun, renewLease, finishRun, getRun, putUniverseSnapshot, getUniverseSnapshot, getSeriesStates, getBars, appendBars, replaceSeries,
     markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, prune, status, securityReport, latestBarSession, purgeAll,
   });

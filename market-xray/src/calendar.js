@@ -69,7 +69,7 @@ export function buildSessionCalendar(seriesList, ctx) {
   // dates. Excluded dates decide sessions only; they never become bars or volume ratios.
   const traded = seriesList.map((series, i) => {
     const dates = usable[i].map((b) => b.date);
-    for (const e of series.excluded ?? []) if (barFinalAt(e.date) <= asOfMs) dates.push(e.date);
+    for (const e of series.excluded ?? []) if (barFinalAt(e.date, series.finality) <= asOfMs) dates.push(e.date);
     return dates.sort();
   });
 

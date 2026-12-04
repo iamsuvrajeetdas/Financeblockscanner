@@ -184,7 +184,7 @@ test('SECRET-5 settings files other users can read are refused; the environment 
     if (saved === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = saved;
   }
   assert.throws(() => new AdapterError({ code: 'no_such_code', area: 'x', problem: 'y' }), /Unknown adapter error code/);
-  assert.equal(Object.keys(ADAPTER_ERROR_CODES).length, 29);
+  assert.equal(Object.keys(ADAPTER_ERROR_CODES).length, 30);
 });
 
 test('SECRET-6 secret:set writes supabase.env from a hidden prompt and prints the length and fingerprint, never the value', async () => {

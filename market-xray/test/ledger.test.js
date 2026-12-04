@@ -222,3 +222,28 @@ test('LEDGER-10 a call entering today shows its 09:30 entry before today\'s bar 
   assert.equal(ledgerAt('2026-10-16T12:30:00+05:30', {}).status, 'awaiting_entry');
 });
 
+
+test('LEDGER-11 lateSealEntry next_auction (NSE chain, D14): an evening seal enters at the next session\'s open; without it the frozen rule set is unchanged', () => {
+  const nse = { ...RULE_SET.constants, 'call-swing-1': { ...RULE_SET.constants['call-swing-1'], lateSealEntry: 'next_auction' } };
+  const run = (constants, seals, bars, through, asOf) => callLedger({ asOf, seals, bars, calendar: calendarThrough(through, asOf), constants, costs: COSTS });
+  const bars = { EVE: barsOf('2026-10-16'), MORN: barsOf('2026-10-16'), FRI: barsOf('2026-10-16') };
+  const seals = [
+    sealOf('2026-10-08', '2026-10-08T19:37:00+05:30', { buying: ['EVE'] }),
+    sealOf('2026-10-08', '2026-10-09T08:40:00+05:30', { selling: ['MORN'] }),
+    sealOf('2026-10-09', '2026-10-09T21:37:00+05:30', { buying: ['FRI'] }),
+  ];
+  const calls = run(nse, seals, bars, '2026-10-16', '2026-10-19T09:00:00+05:30').scanner.calls;
+  assert.deepEqual([calls[0].entry, calls[0].exit.date], [{ date: '2026-10-09', auction: 'open', price: '100.00' }, '2026-10-15'], 'sealed Thu evening, enters Fri open');
+  assert.deepEqual(calls[1].entry, { date: '2026-10-09', auction: 'open', price: '100.00' }, 'a morning seal enters as before');
+  assert.deepEqual(calls[2].entry, { date: '2026-10-12', auction: 'open', price: '100.00' }, 'sealed Fri evening, enters Mon open');
+
+  const waiting = run(nse, [seals[2]], { FRI: barsOf('2026-10-09') }, '2026-10-09', '2026-10-11T10:00:00+05:30').scanner.calls;
+  assert.equal(waiting[0].status, 'awaiting_entry', 'the next session is not final yet');
+
+  const old = run(RULE_SET.constants, seals, bars, '2026-10-16', '2026-10-19T09:00:00+05:30').scanner.calls;
+  assert.deepEqual([old[0].status, old[0].reason], ['not_entered', 'auction_before_seal'], 'the frozen Kite rule set still never enters a late seal');
+  assert.deepEqual(old[1], calls[1]);
+  const { seals: hs, bars: hb } = hindalco();
+  assert.deepEqual(run(nse, hs, hb, '2026-10-16', '2026-10-19T09:00:00+05:30'), run(RULE_SET.constants, hs, hb, '2026-10-16', '2026-10-19T09:00:00+05:30'),
+    'morning seals settle identically under both');
+});

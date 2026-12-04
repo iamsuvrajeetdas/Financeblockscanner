@@ -31,10 +31,12 @@ import { makePostgrestClient } from '../supabase/postgrest.js';
 import { readStorageAck, regionWarnings } from './ack.js';
 import { makeLocalStore } from './local-store.js';
 import { makeSupabaseStore } from './supabase-store.js';
-import { SCHEMA } from './schema.js';
+import { chainOf } from './schema.js';
 
 export const STORE_KINDS = Object.freeze(['local', 'supabase']);
 export const DEFAULT_STORE_DIR = fileURLToPath(new URL('../../data/store/', import.meta.url));
+/** The NSE chain's local folder (eng review D7): never the Kite chain's. */
+export const DEFAULT_NSE_STORE_DIR = fileURLToPath(new URL('../../data/store-nse/', import.meta.url));
 
 const inTests = () => Boolean(process.env.NODE_TEST_CONTEXT);
 
@@ -56,15 +58,21 @@ function guardNetwork(fetchImpl, area) {
   }
 }
 
-/** The local store folder: dataDir, else MX_STORE_DIR, else data/store (refused under the test runner). */
-export function localStoreDir({ dataDir, env = process.env } = {}) {
+/**
+ * The local store folder: dataDir, else MX_STORE_DIR (Kite chain) or MX_NSE_STORE_DIR (NSE chain), else data/store
+ * or data/store-nse (refused under the test runner).
+ */
+export function localStoreDir({ dataDir, env = process.env, chain = 'kite' } = {}) {
   if (typeof dataDir === 'string' && dataDir !== '') return dataDir;
-  const fromEnv = String(env.MX_STORE_DIR ?? '').trim();
+  const nse = chainOf(chain).name === 'nse';
+  const variable = nse ? 'MX_NSE_STORE_DIR' : 'MX_STORE_DIR';
+  const fromEnv = String(env[variable] ?? '').trim();
   if (fromEnv !== '') return fromEnv;
   if (inTests()) {
-    throw new AdapterError({ code: 'test_guard', area: 'local store', problem: 'a test tried to use the real store folder data/store', hint: 'Pass dataDir or set MX_STORE_DIR (test/_support/no-network.js does).' });
+    throw new AdapterError({ code: 'test_guard', area: 'local store', problem: `a test tried to use the real store folder ${nse ? 'data/store-nse' : 'data/store'}`,
+      hint: `Pass dataDir or set ${variable} (test/_support/no-network.js does).` });
   }
-  return DEFAULT_STORE_DIR;
+  return nse ? DEFAULT_NSE_STORE_DIR : DEFAULT_STORE_DIR;
 }
 
 /**
@@ -72,19 +80,21 @@ export function localStoreDir({ dataDir, env = process.env } = {}) {
  * storage:purge (which inspect or delete, and store no Kite content).
  * @returns {{ config: import('../supabase/config.js').SupabaseConfig, store: ReturnType<typeof makeSupabaseStore> }}
  */
-export function openSupabaseStore({ env = process.env, fetchImpl, now = Date.now, warnings = [], sleep } = {}) {
+export function openSupabaseStore({ env = process.env, fetchImpl, now = Date.now, warnings = [], sleep, chain = 'kite' } = {}) {
   guardNetwork(fetchImpl, 'Supabase store');
   const config = loadSupabaseConfig(env);
-  const client = makePostgrestClient({ url: config.url, secretKey: config.secretKey, schema: SCHEMA, fetchImpl: fetchImpl ?? globalThis.fetch, now, sleep });
-  return { config, store: makeSupabaseStore({ client, now, warnings }) };
+  const { schema } = chainOf(chain);
+  const client = makePostgrestClient({ url: config.url, secretKey: config.secretKey, schema, fetchImpl: fetchImpl ?? globalThis.fetch, now, sleep });
+  return { config, store: makeSupabaseStore({ client, now, warnings, chain }) };
 }
 
 /**
- * Open the chosen store.
- * @param {{ kind?: string, env?: Record<string, string | undefined>, fetchImpl?: typeof fetch, now?: () => number, dataDir?: string,
+ * Open the chosen store of a chain: 'kite' (market_xray, the default) or 'nse' (market_xray_nse, eng review D7).
+ * @param {{ kind?: string, chain?: 'kite'|'nse', env?: Record<string, string | undefined>, fetchImpl?: typeof fetch, now?: () => number, dataDir?: string,
  *   warn?: (line: string) => void, sleep?: (ms: number) => Promise<unknown> }} [options]
  */
-export async function openHistoryStore({ kind, env = process.env, fetchImpl, now = Date.now, dataDir, warn = (line) => console.error(line), sleep } = {}) {
+export async function openHistoryStore({ kind, chain = 'kite', env = process.env, fetchImpl, now = Date.now, dataDir, warn = (line) => console.error(line), sleep } = {}) {
+  chainOf(chain);
   const chosen = resolveStoreKind(kind, env);
   if (chosen === 'supabase') {
     guardNetwork(fetchImpl, 'Supabase store');
@@ -94,7 +104,7 @@ export async function openHistoryStore({ kind, env = process.env, fetchImpl, now
     }
     const warnings = regionWarnings(ack.region);
     for (const w of warnings) warn(w.text);
-    return openSupabaseStore({ env, fetchImpl, now, warnings, sleep }).store;
+    return openSupabaseStore({ env, fetchImpl, now, warnings, sleep, chain }).store;
   }
-  return makeLocalStore({ dir: localStoreDir({ dataDir, env }), now });
+  return makeLocalStore({ dir: localStoreDir({ dataDir, env, chain }), now, chain });
 }

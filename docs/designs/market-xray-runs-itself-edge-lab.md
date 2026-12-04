@@ -1325,10 +1325,12 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Files: storage/migrations/003_nse_chain.sql, 903_drop_nse_chain.sql, test/storage-migration.test.js
   - Verify: `npm test`; one live Supabase insert with a past cutoff is refused (STATUS.md)
   - Built 4 Dec 2026: 003_nse_chain.sql, 903_drop_nse.sql, NSE_TABLES in schema.js, STORE-21 (static). Open: the live Supabase check (Supabase paused); `storage:purge` refusing the NSE schema moves to T3 with the store's schema option
-- [ ] **T3 (P1, human: ~1d / CC: ~45min)** — storage/ledger — Store schema option; per-source bar finality; ledger entry = first auction after the seal; regression test for the old chain
+- [x] **T3 (P1, human: ~1d / CC: ~45min)** — storage/ledger — Store schema option; per-source bar finality; ledger entry = first auction after the seal; regression test for the old chain
   - Surfaced by: Scope S2, Outside voice O1/O2 — D7, D14
   - Files: adapters/storage/schema.js, adapters/supabase/config.js, adapters/storage/rows.js, src/bars.js, src/ledger.js, jobs/history.js (NSE series use the `as_traded` basis, not "adjusted by Kite" — T1), test/storage-store.test.js, test/ledger.test.js
   - Verify: `npm test` in three time zones; LEDGER-1..10 unchanged
+  - Built 4 Dec 2026: `makeLocalStore`/`makeSupabaseStore({ chain: 'kite' | 'nse' })` (CHAINS in schema.js; MX_NSE_STORE_DIR); BAR_FINALITY `next_day_0800` (Kite) / `close_1530` (NSE) on StoredBar and DailyBarSeries; NSE seals need `cutoffAt`, refused after it (`missed_cutoff`); `storage:purge` refuses the NSE chain; ledger `lateSealEntry: 'next_auction'` (set only by the NSE rule set, T5). BARS-8, LEDGER-11, STORE-22..25; 569/569 in three time zones, LEDGER-1..10 unchanged
+  - Changed from plan: NSE series keep priceBasis `source_adjusted` (T6 back-adjusts them from lot changes), with their own adjustment note naming NSE, not Kite. Open: adapters/storage/check.js still reads only `market_xray`; job_steps methods move to T8
 - [x] **T4 (P1, human: ~1d / CC: ~40min)** — nse — adapters/nse/archive.js: honest UA, pacing, refusal reporting, TradDt check, owned column maps incl. OHLC + PrvsClsgPric
   - Surfaced by: Scope S3, Section 2 Q1/Q4, O4 — D5, D12
   - Files: adapters/nse/archive.js, probe/map.js, test/nse-archive.test.js

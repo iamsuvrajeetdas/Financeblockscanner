@@ -159,11 +159,12 @@ Everything below is exported from `src/index.js`. Context arguments are one obje
 | bars | `decimalFromFloat` | `decimalFromFloat(value, {maxScale?})` | the shortest round-trip decimal text of a positive float, at most `maxScale` decimals (default 2; at most `MAX_BAR_SCALE`), never rounded | `float_price`; `bad_enum` for a `maxScale` outside 0–8 |
 | bars | `barRowsFingerprint` | `barRowsFingerprint(rows)` | 16 hex characters over `date,open,high,low,close,volume` lines, prices at their own scale | `bad_price`, `bad_type` |
 | bars | `barSeriesFingerprint` | `barSeriesFingerprint(series)` | the same fingerprint over a series' bars | `unvalidated_record`, `bad_enum` |
-| bars | `barFinalAt` | `barFinalAt(date)` | epoch milliseconds of 08:00 IST on the next calendar day | `bad_date` |
+| bars | `barFinalAt` | `barFinalAt(date, finality?)` | epoch milliseconds from which the bar is final: 08:00 IST on the next calendar day (`next_day_0800`, the default, Kite), or 15:30 IST on the day (`close_1530`, NSE end-of-day files) | `bad_date`, `bad_enum` |
 | bars | `PRICE_BASES` | constant | `source_adjusted`, `as_traded` | — |
 | bars | `MAX_BAR_SCALE` | constant | 8 | — |
 | bars | `MAX_BAR_VOLUME` | constant | 10,000,000,000,000 shares | — |
 | bars | `DAY_BAR_FINAL_AFTER` | constant | `{days: 1, hour: 8, minute: 0}` | — |
+| bars | `BAR_FINALITY` | constant | `{next_day_0800: {days: 1, hour: 8, minute: 0}, close_1530: {days: 0, hour: 15, minute: 30}}`; a `DailyBarSeries` may carry `finality`, one of its keys | — |
 | calendar | `buildSessionCalendar` | `buildSessionCalendar(seriesList, {asOf, definition})` | a registered `SessionCalendar` `{basis, sessions, shortSessions, seriesCount, fingerprint, asOf}`; not a display kind | `bad_type`, `unvalidated_record`, `series_mismatch`, `not_known_at_asof` |
 | calendar | `latestBarSession` | `latestBarSession(calendar)` | the last session, or null | `unvalidated_record`, `bad_enum` |
 | comparison-definition | `makeComparisonDefinition` | `makeComparisonDefinition(input)` | ComparisonDefinition | REC codes, `bad_enum`, `episode_invalid`; a published rule version with a moved freeze instant throws `bad_enum` |
@@ -489,7 +490,7 @@ The functions `market_xray.storage_sizes()` and `market_xray.security_report()` 
 
 | Constant | Value |
 |---|---|
-| Final bar | a candle for session D is kept only when retrieved at or after 08:00 IST on D+1 (`DAY_BAR_FINAL_AFTER`) |
+| Final bar | a Kite candle for session D is kept only when retrieved at or after 08:00 IST on D+1 (`DAY_BAR_FINAL_AFTER`); a bar from NSE's end-of-day file only when retrieved at or after 15:30 IST on D (`close_1530`, eng review D14) |
 | History window | 1,096 calendar days (`DAILY_BAR_POLICY.historyCalendarDays`; `MX_HISTORY_DAYS` may set up to 3,650) |
 | Restatement checks | a 14-day overlap on every incremental fetch; a full-window reconcile once a stock's last one is 7 days old (on a rotating day per stock), and always once it is 10 days old |
 | Uniform restatement ratio | a restatement reads as one ratio (a split or bonus) when every close ratio is within 0.5% of their median and every volume ratio within 1% of it |
@@ -551,6 +552,7 @@ Every adapter message reads `<area>: <problem> (HTTP <status>, <database code>).
 | <a id="adp-bad_candle"></a>`bad_candle` | A Kite candle failed validation. |
 | <a id="adp-already_sealed"></a>`already_sealed` | A seal for that rule set and data day, or on the same previous hash, is already stored. |
 | <a id="adp-nse_file_invalid"></a>`nse_file_invalid` | An NSE archive file is damaged, lacks a required column or is for another day. |
+| <a id="adp-missed_cutoff"></a>`missed_cutoff` | A seal arrived after its data day's 08:45 IST cutoff and was refused. |
 
 ## 15. Slice 3 history engine
 

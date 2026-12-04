@@ -19,7 +19,7 @@ export {
 export { evidenceLabel, evidenceParts, evidenceLine, stateText, statusParts, displayStatus } from './display.js';
 export { SOURCE_REGISTRY, SOURCE_IDS, connectionFor, sourceConnectionFor, availabilityText, makeSourceRegistry } from './sources.js';
 export { SESSION_PHASES, AUCTION_PHASES, DAY_STATUSES, CAS_START_DATE, sessionWindows, sessionPhaseAt, classifyDay } from './session.js';
-export { makeDailyBarSeries, decimalFromFloat, barRowsFingerprint, barSeriesFingerprint, barFinalAt, PRICE_BASES, MAX_BAR_SCALE, MAX_BAR_VOLUME, DAY_BAR_FINAL_AFTER } from './bars.js';
+export { makeDailyBarSeries, decimalFromFloat, barRowsFingerprint, barSeriesFingerprint, barFinalAt, PRICE_BASES, MAX_BAR_SCALE, MAX_BAR_VOLUME, DAY_BAR_FINAL_AFTER, BAR_FINALITY } from './bars.js';
 export { buildSessionCalendar, latestBarSession } from './calendar.js';
 export { makeComparisonDefinition, PROPOSED_COMPARISON, HISTORY_RULE_VERSION, RULE_VERSIONS } from './comparison-definition.js';
 export { makePriceVolumeEvent, buildPriceVolumeEvents, matchFeatures } from './features.js';

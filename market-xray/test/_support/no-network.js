@@ -11,10 +11,13 @@ import { join } from 'node:path';
 const root = mkdtempSync(join(tmpdir(), 'mx-test-'));
 const configDir = join(root, 'config');
 const storeDir = join(root, 'store');
+const nseStoreDir = join(root, 'store-nse');
 mkdirSync(configDir, { mode: 0o700 });
 mkdirSync(storeDir, { mode: 0o700 });
+mkdirSync(nseStoreDir, { mode: 0o700 });
 process.env.MARKET_XRAY_CONFIG_DIR = configDir;
 process.env.MX_STORE_DIR = storeDir;
+process.env.MX_NSE_STORE_DIR = nseStoreDir;
 delete process.env.MX_STORE;
 
 export const NETWORK_DISABLED = 'network disabled in tests';

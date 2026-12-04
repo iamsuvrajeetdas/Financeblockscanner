@@ -10,7 +10,8 @@ import { istDate, istInstant, parseDate, parseInstant } from '../../src/time.js'
 import { comparePrice, formatPrice, parsePrice } from '../../src/price.js';
 import { deepFreeze } from '../../src/registry.js';
 import { AdapterError, redact } from '../errors.js';
-import { columnsOf } from './schema.js';
+import { barFinalAt } from '../../src/bars.js';
+import { NSE_TABLES, columnsOf } from './schema.js';
 
 export const CLOSE_CHECKS = Object.freeze(['matches', 'differs', 'unchecked']);
 export const PROVENANCES = Object.freeze(['observed', 'synthetic']);
@@ -22,6 +23,11 @@ export const RUN_STATUSES = Object.freeze(['running', 'ok', 'partial', 'failed',
 export const RESULT_KINDS = Object.freeze(['comparison', 'counts']);
 export const BAR_SOURCE = 'kite-day';
 export const BAR_SOURCE_VERSION = 'kite-day-1';
+/** Each bar source: its default source version and its finality rule (src/bars.js BAR_FINALITY, eng review D14). */
+export const BAR_SOURCES = Object.freeze({
+  'kite-day': Object.freeze({ sourceVersion: BAR_SOURCE_VERSION, finality: 'next_day_0800' }),
+  'nse-udiff': Object.freeze({ sourceVersion: 'nse-udiff-1', finality: 'close_1530' }),
+});
 export const MAX_RESULT_BYTES = 262144;
 export const MAX_ERROR_MESSAGE = 300;
 
@@ -197,8 +203,12 @@ const BAR_OPTIONAL = Object.freeze(['missingInSourceSince']);
  *   firstRetrievedAt: string, retrievedAt: string, runId: string, provenance: 'observed'|'synthetic' }>} StoredBar
  */
 
-/** @returns {StoredBar} */
-export function makeStoredBar(input, { priceHint } = {}) {
+/**
+ * @param {object} input
+ * @param {{ priceHint?: string, finality?: string }} [options] finality: the source's rule (BAR_SOURCES); next_day_0800 by default
+ * @returns {StoredBar}
+ */
+export function makeStoredBar(input, { priceHint, finality = BAR_SOURCES['kite-day'].finality } = {}) {
   const kind = 'StoredBar';
   checkShape(kind, input, BAR_REQUIRED, BAR_OPTIONAL);
   const sessionDate = dateField(kind, 'sessionDate', input.sessionDate);
@@ -219,9 +229,10 @@ export function makeStoredBar(input, { priceHint } = {}) {
   }
   const revision = intIn(kind, 'revision', input.revision, 1, INT4_MAX);
   const firstRetrievedAt = instantField(kind, 'firstRetrievedAt', input.firstRetrievedAt);
-  const finalFrom = istInstant(addDays(sessionDate, 1), 8, 0);
+  const finalFrom = barFinalAt(sessionDate, finality);
   if (Date.parse(firstRetrievedAt) < finalFrom) {
-    throw fail(kind, 'firstRetrievedAt', 'availability_before_event', 'a bar is final only from 08:00 IST on the next calendar day', firstRetrievedAt,
+    const when = finality === 'close_1530' ? 'from 15:30 IST on its own session (NSE end-of-day file)' : 'from 08:00 IST on the next calendar day';
+    throw fail(kind, 'firstRetrievedAt', 'availability_before_event', `a bar is final only ${when}`, firstRetrievedAt,
       `at or after ${new Date(finalFrom).toISOString()}`, 'Keep only candles retrieved after they became final.');
   }
   const retrievedAt = instantField(kind, 'retrievedAt', input.retrievedAt);
@@ -387,11 +398,13 @@ export function checkRuleSetId(value, kind = 'Store') {
 
 /**
  * One write-once call seal: the canonical seal text exactly as hashed, its SHA-256 and the
- * previous seal's hash. insertedAt is set by the store when the seal is written.
+ * previous seal's hash. insertedAt is set by the store when the seal is written. cutoffAt, NSE
+ * chain only (eng review D9, D21), is 08:45 IST on a day 1 to 7 days after the data day; no seal
+ * is stored after it.
  */
 export function makeSeal(input) {
   const kind = 'CallSeal';
-  checkShape(kind, input, ['ruleSetId', 'dataDate', 'sealJson', 'hash', 'prevHash', 'sealedAt'], ['insertedAt']);
+  checkShape(kind, input, ['ruleSetId', 'dataDate', 'sealJson', 'hash', 'prevHash', 'sealedAt'], ['insertedAt', 'cutoffAt']);
   if (typeof input.sealJson !== 'string' || !input.sealJson.startsWith('{')) {
     throw fail(kind, 'sealJson', 'bad_type', 'seal is not the text of a JSON object', typeof input.sealJson, 'canonical JSON text', 'Store the exact text the hash was computed over.');
   }
@@ -401,22 +414,49 @@ export function makeSeal(input) {
     hash: pattern(kind, 'hash', input.hash, CONTENT_HASH, hex), prevHash: pattern(kind, 'prevHash', input.prevHash, CONTENT_HASH, hex),
     sealedAt: instantField(kind, 'sealedAt', input.sealedAt),
     insertedAt: input.insertedAt === undefined || input.insertedAt === null ? null : instantField(kind, 'insertedAt', input.insertedAt),
+    ...(input.cutoffAt === undefined ? {} : { cutoffAt: sealCutoff(kind, input.cutoffAt, input.dataDate) }),
   });
+}
+
+/** The cutoff check of migration 003's trigger (D21): 08:45 IST, 1 to 7 days after the data day. */
+function sealCutoff(kind, value, dataDate) {
+  const cutoff = instantField(kind, 'cutoffAt', value);
+  const ms = Date.parse(cutoff);
+  const day = istDate(ms);
+  if (istInstant(day, 8, 45) !== ms || day <= dataDate || day > addDays(dataDate, 7)) {
+    throw fail(kind, 'cutoffAt', 'time_order', 'the cutoff is not 08:45 IST on a day 1 to 7 days after the data day', cutoff,
+      `08:45 IST between ${addDays(dataDate, 1)} and ${addDays(dataDate, 7)}`, 'Compute it from the calendar: 08:45 IST of the session after the data day.');
+  }
+  return cutoff;
 }
 
 /** A seal as a call_seals row, without inserted_at, which the database sets. */
 export function sealToRow(input) {
   const s = makeSeal(input);
-  return { rule_set_id: s.ruleSetId, data_date: s.dataDate, seal_json: s.sealJson, hash: s.hash, prev_hash: s.prevHash, sealed_at: s.sealedAt };
+  return { rule_set_id: s.ruleSetId, data_date: s.dataDate, seal_json: s.sealJson, hash: s.hash, prev_hash: s.prevHash, sealed_at: s.sealedAt,
+    ...(s.cutoffAt === undefined ? {} : { cutoff_at: s.cutoffAt }) };
 }
 
 export function rowToSeal(row) {
   const kind = 'CallSeal';
-  rowShape(kind, 'call_seals', row);
+  checkShape(kind, row, Object.hasOwn(row ?? {}, 'cutoff_at') ? NSE_TABLES.call_seals.columns : columnsOf('call_seals'));
   return makeSeal({
     ruleSetId: row.rule_set_id, dataDate: row.data_date, sealJson: row.seal_json, hash: row.hash, prevHash: row.prev_hash,
     sealedAt: canonicalInstant(row.sealed_at, { kind, field: 'sealed_at' }), insertedAt: canonicalInstant(row.inserted_at, { kind, field: 'inserted_at' }),
+    ...(Object.hasOwn(row, 'cutoff_at') ? { cutoffAt: canonicalInstant(row.cutoff_at, { kind, field: 'cutoff_at' }) } : {}),
   });
+}
+
+/** purgeAll on the NSE chain: the job has no delete grant there (D11); the owner deletes in the SQL editor. */
+export function purgeRefused() {
+  return new AdapterError({ code: 'permission_denied', area: 'storage purge', problem: 'the NSE chain (market_xray_nse) is never purged by code',
+    hint: 'Delete in the Supabase SQL editor yourself, or drop it with storage/migrations/903_drop_nse.sql.' });
+}
+
+/** The refusal of a seal stored after its cutoff (migration 003's trigger raises the same words). */
+export function missedCutoff(dataDate, cutoffAt) {
+  return new AdapterError({ code: 'missed_cutoff', area: 'storage', problem: `Data day ${dataDate} missed the cutoff ${cutoffAt}`,
+    hint: 'Nothing is sealed after the cutoff; the day stays unsealed and the job alerts.' });
 }
 
 export function alreadySealed(ruleSetId, dataDate) {
@@ -459,12 +499,15 @@ function rowShape(kind, table, row) {
 }
 
 /** A stored bar as a daily_bars row of one series version. */
-export function barToRow(key, version, bar, { source = BAR_SOURCE, sourceVersion = BAR_SOURCE_VERSION } = {}) {
+export function barToRow(key, version, bar, { source = BAR_SOURCE, sourceVersion } = {}) {
   pattern('StoredBar', 'instrumentKey', key, INSTRUMENT_KEY, "'NSE:EQ:<symbol>:EQ'");
   intIn('StoredBar', 'seriesVersion', version, 1, INT4_MAX);
-  if (source !== BAR_SOURCE) throw fail('StoredBar', 'source', 'bad_enum', 'daily bars come from Kite day candles only', source, BAR_SOURCE, 'Use the kite-day source.');
+  if (!Object.hasOwn(BAR_SOURCES, source)) {
+    throw fail('StoredBar', 'source', 'bad_enum', 'unknown bar source', source, Object.keys(BAR_SOURCES).join(' or '), 'Use the store\'s own source.');
+  }
+  sourceVersion ??= BAR_SOURCES[source].sourceVersion;
   pattern('StoredBar', 'sourceVersion', sourceVersion, SOURCE_VERSION, 'a version of a-z, 0-9, . and -');
-  const b = makeStoredBar(bar);
+  const b = makeStoredBar(bar, { finality: BAR_SOURCES[source].finality });
   return {
     instrument_key: key, series_version: version, session_date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume,
     close_check: b.closeCheck, missing_in_source_since: b.missingInSourceSince, source, source_version: sourceVersion,
@@ -481,12 +524,13 @@ export function rowToBar(row) {
       throw fail(kind, column, 'bad_price', 'a price column did not arrive as text', row[column], 'a JSON string such as "686.40"', 'price columns are text');
     }
   }
+  if (!Object.hasOwn(BAR_SOURCES, row.source)) throw fail(kind, 'source', 'bad_enum', 'unknown bar source', row.source, Object.keys(BAR_SOURCES).join(' or '), 'Check the stored row.');
   return makeStoredBar({
     sessionDate: row.session_date, open: row.open, high: row.high, low: row.low, close: row.close, volume: row.volume,
     closeCheck: row.close_check, missingInSourceSince: row.missing_in_source_since, revision: row.revision,
     firstRetrievedAt: canonicalInstant(row.first_retrieved_at, { kind, field: 'first_retrieved_at' }),
     retrievedAt: canonicalInstant(row.retrieved_at, { kind, field: 'retrieved_at' }), runId: row.run_id, provenance: row.provenance,
-  }, { priceHint: 'price columns are text' });
+  }, { priceHint: 'price columns are text', finality: BAR_SOURCES[row.source].finality });
 }
 
 export function seriesToRow(state) {
@@ -640,9 +684,9 @@ export function checkInclude(include) {
 }
 
 /** Bars as StoredBar values, refusing two bars for one session. */
-export function storedBars(bars) {
+export function storedBars(bars, { source = BAR_SOURCE } = {}) {
   if (!Array.isArray(bars)) throw new TypeError('bars must be an array of StoredBar values');
-  const list = bars.map((bar) => makeStoredBar(bar));
+  const list = bars.map((bar) => makeStoredBar(bar, { finality: BAR_SOURCES[source].finality }));
   const seen = new Set();
   for (const bar of list) {
     if (seen.has(bar.sessionDate)) throw new TypeError(`two bars share session ${bar.sessionDate}`);

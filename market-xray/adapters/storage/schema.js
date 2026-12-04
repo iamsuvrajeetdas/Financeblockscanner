@@ -38,6 +38,21 @@ export const NSE_TABLES = Object.freeze({
   job_steps: table(['job', 'day', 'step'], ['job', 'day', 'step', 'done_at', 'detail']),
 });
 
+/**
+ * The two chains a store can hold (eng review D7): the Kite chain in market_xray (001, 002) and the
+ * NSE end-of-day chain in market_xray_nse (003). Each names its schema, migration, tables and bar source.
+ */
+export const CHAINS = Object.freeze({
+  kite: Object.freeze({ name: 'kite', schema: SCHEMA, migration: MIGRATION_VERSION, tables: TABLES, barSource: 'kite-day' }),
+  nse: Object.freeze({ name: 'nse', schema: NSE_SCHEMA, migration: NSE_MIGRATION_VERSION, tables: NSE_TABLES, barSource: 'nse-udiff' }),
+});
+
+/** The chain profile by name; an unknown name is a TypeError. */
+export function chainOf(name) {
+  if (!Object.hasOwn(CHAINS, name)) throw new TypeError(`Unknown store chain ${String(name).slice(0, 20)}`);
+  return CHAINS[name];
+}
+
 /** Columns of one table, in SQL order. */
 export function columnsOf(name) {
   if (!Object.hasOwn(TABLES, name)) throw new TypeError(`Unknown storage table ${String(name).slice(0, 40)}`);

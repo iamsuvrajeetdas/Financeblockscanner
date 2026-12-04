@@ -29,6 +29,12 @@ import { sha256Hex } from '../adapters/kite/files.js';
 
 export const HISTORY_SOURCE_ID = 'daily-bars';
 export const ADJUSTMENT_NOTE = 'adjusted by Kite for splits, bonuses, rights and similar actions (reported)';
+/** NSE chain series (eng review D7, D14, D17): the published file's prices, final at the close, adjusted only by the store's own split and bonus factors. */
+export const NSE_ADJUSTMENT_NOTE = 'NSE end-of-day UDiFF prices; splits and bonuses back-adjusted by Market X-Ray from F&O lot changes only';
+const SERIES_BY_CHAIN = Object.freeze({
+  kite: Object.freeze({ adjustmentNote: ADJUSTMENT_NOTE }),
+  nse: Object.freeze({ adjustmentNote: NSE_ADJUSTMENT_NOTE, finality: 'close_1530' }),
+});
 const USAGE = 'npm run history -- --store local|supabase (--symbol S | --universe) [--show S] [--counts-only] [--window-years 1|2]';
 const AREA = 'history';
 const WINDOW_YEARS = Object.freeze([1, 2]);
@@ -123,14 +129,16 @@ export async function storedUniverse(store, onOrBefore, area = AREA) {
  * A DailyBarSeries from stored bar rows in date order: a bar whose close differs from the exchange close, or
  * that is missing in source, is left out and listed as excluded.
  */
-export function seriesFromRows({ id, instrument, rows, availableAt, provenance }) {
+export function seriesFromRows({ id, instrument, rows, availableAt, provenance, chain = 'kite' }) {
+  const byChain = SERIES_BY_CHAIN[chain];
+  if (byChain === undefined) throw new TypeError(`Unknown store chain ${String(chain).slice(0, 20)}`);
   const left = (b) => b.closeCheck === 'differs' || b.missingInSourceSince !== null;
   const excluded = rows.filter(left).map((b) => ({ date: b.sessionDate, reason: b.missingInSourceSince !== null ? 'missing_in_source' : 'close_differs' }));
   return makeDailyBarSeries({
     id, instrument, interval: 'day', priceBasis: 'source_adjusted',
     bars: rows.filter((b) => !left(b)).map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume })),
     ...(excluded.length > 0 ? { excluded } : {}),
-    availableAt, sourceId: HISTORY_SOURCE_ID, provenance, adjustmentNote: ADJUSTMENT_NOTE,
+    availableAt, sourceId: HISTORY_SOURCE_ID, provenance, ...byChain,
   });
 }
 
@@ -158,7 +166,7 @@ export async function loadSeries(store, { row, universe }, asOfMs) {
     }
     try {
       series.set(member.symbol, seriesFromRows({ id: `bars:${key}:${state.fingerprint}`, instrument: universeEquityInstrument(universe, member.symbol), rows,
-        availableAt: state.fetchedAt, provenance: state.provenance }));
+        availableAt: state.fetchedAt, provenance: state.provenance, chain: store.chain ?? 'kite' }));
       rowsBySymbol.set(member.symbol, rows);
     } catch (error) {
       if (knownCode(error) === null) throw error;
