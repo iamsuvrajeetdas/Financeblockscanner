@@ -1,15 +1,17 @@
 // Slice 1b probe mappers: turn rows from real source files into slice 1
 // constructor inputs. Pure functions; the CLI in load.js does all file access.
 // Instruments come from the dated Kite instrument lists (adapters/kite/master.js,
-// MASTER.md). Bhavcopy and deal column names are PROVISIONAL (recalled or from search
-// excerpts, never read on an official page), so the loader prints every header and
-// names missing and extra columns. Nothing here guesses a value the source does not
+// MASTER.md). The CM and F&O bhavcopy column sets belong to adapters/nse/archive.js, read from
+// real files (eng review D12, PROBE_1B.md T0); deal column names are still PROVISIONAL
+// (recalled or from search excerpts), so the loader prints every header and names missing
+// and extra columns. Nothing here guesses a value the source does not
 // give: a missing field is rejected, and every assumption is returned as text.
 import {
   makeInstrument, makeVolumeContext, makeInstrumentContext, makeInstitutionalActivity, deriveSourceEventId,
   toPrice, parseDate, parseInstant, tickSizeOn, ContractError, isMultipleOf, formatPrice,
 } from '../src/index.js';
 import { lookupOn, instrumentInput, instrumentOn, findFutureKey } from '../adapters/kite/master.js';
+import { COLUMNS as NSE_COLUMNS } from '../adapters/nse/archive.js';
 
 export const SOURCES = Object.freeze({
   master: 'probe:kite-instruments',
@@ -20,11 +22,11 @@ export const SOURCES = Object.freeze({
 
 export const DEALS_PAGE = 'https://www.nseindia.com/report-detail/display-bulk-and-block-deals';
 
-/** Provisional column sets: `required` must be present; `known` are expected but optional. */
+/** Column sets: `required` must be present; `known` are expected but optional. Deals are provisional. */
 export const COLUMNS = Object.freeze({
   deals: Object.freeze({ required: Object.freeze(['Date', 'Symbol', 'Client Name', 'Buy/Sell', 'Quantity Traded', 'Trade Price / Wght. Avg. Price']), known: Object.freeze(['Security Name', 'Remarks']) }),
-  cm: Object.freeze({ required: Object.freeze(['TradDt', 'TckrSymb', 'SctySrs', 'ISIN', 'LastPric', 'ClsPric', 'TtlTradgVol']), known: Object.freeze([]) }),
-  fo: Object.freeze({ required: Object.freeze(['TradDt', 'TckrSymb', 'FinInstrmTp', 'XpryDt', 'OpnIntrst', 'TtlTradgVol']), known: Object.freeze(['ClsPric']) }),
+  cm: NSE_COLUMNS.cm,
+  fo: NSE_COLUMNS.fo,
 });
 
 /** Compare a real header with a provisional column set. */

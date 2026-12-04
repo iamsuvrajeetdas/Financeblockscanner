@@ -60,3 +60,51 @@ node probe/load.js --kite-dir data/kite --cm <cm.csv> --symbol <SYMBOL> --fo <fo
 ```
 
 The loader prints every file's header and names missing and unexpected columns. It then takes the symbol's EQ trade date from the CM file and loads the Kite lists of that month and the month before (MASTER.md), printing `Kite list <nse> + <nfo> valid for <date> (<basis>)` for each list day; it prints `MASTER CHECK FAILED: <problem>` and stops when a list is refused or no list covers the trade month. It maps rows into the slice 1 constructors as observed records, joining the CM row to the list by symbol (series and ISIN come from the bhavcopy), and prints each record's evidence line and state. It lists every rejected row by its file line and error code, and every assumption, including where each availability time came from. A record is available no earlier than the later of its file time and its list day. Nothing it builds is written into the repository.
+
+## T0 — honest NSE probe from the laptop (4 Dec 2026, eng review D16/D17/D20)
+
+Client: `curl` with user agent `market-xray-eod/1.0 (private research tool; end-of-day files only)`, one file at a time, 3 s apart, no browser headers or cookies. Run from the owner's laptop at about 22:35–22:50 IST.
+
+**Access: served.** Every request returned HTTP 200 or a clean 404 for non-trading days (no 403, no reset, no 503 — unlike 12 Oct).
+- `nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_<YYYYMMDD>_F_0000.csv.zip` — 27 files, 2 Nov–4 Dec 2026. 4 Dec's file was already available at ~22:37 IST the same evening (supports D14 evening sealing; exact publish time not measured).
+- `nsearchives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_<YYYYMMDD>_F_0000.csv.zip` — 27 Nov, 30 Nov, 3 Dec.
+- `nsearchives.nseindia.com/products/content/sec_bhavdata_full_<DDMMYYYY>.csv` (delivery) — 3 Dec, parses (3,560 rows; DELIV_QTY, DELIV_PER present; headers have leading spaces).
+- `nsearchives.nseindia.com/content/indices/ind_close_all_<DDMMYYYY>.csv` (index close) — 3 Dec, parses (169 indices; Nifty 50 close 25,648.50).
+- 404 on weekdays 10 Nov and 24 Nov (holidays); 200 on Sunday 8 Nov (Diwali Muhurat session); 404 on Saturday 7 Nov.
+
+**Headers (real, replacing the provisional ones):** CM and F&O UDiFF files share one header: `TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4`. Stock futures are `FinInstrmTp = STF`.
+
+**Checks:**
+- TradDt equals the file's date on every row of 24 CM files (0 mismatches).
+- Universe: 218 underlyings with stock futures listed on 3 Dec (651 STF contracts); 18 STF contracts had zero volume and are still listed (R2-24: membership by listing works).
+- **PrvsClsgPric is NOT adjusted** for corporate actions, in either file. Across 63,319 consecutive-day EQ pairs, PrvsClsgPric(D) = ClsPric(D−1) every time, including nine stocks that opened 50–90% below their previous close (TECHM 30 Nov, KMEW 6 Nov, INTERARCH 30 Nov, CONCORDBIO 4 Nov, …). TECHM's futures also kept the unadjusted previous close (1,825.70). D17's shortcut fails.
+- **Lot size is a clean corporate-action signal for F&O stocks.** On TECHM's ex-date (30 Nov, open ≈ 0.50× previous close) all three TECHM futures contracts changed lot size 600 → 1,200, the same contract and expiry overnight. No other of the 651 stock-futures contracts changed lot that day. Factor = old lot ÷ new lot (0.5). Not yet seen: how demergers or special dividends show (NSE may adjust price only), and whether periodic lot revisions ever touch an existing contract.
+
+Scratch files (not kept): /private/tmp/claude-501/s/967395447349/scratchpad/nse-t0/.
+
+**Decision (owner, 4 Dec 2026): D17 reopened.** Splits and bonuses are detected and adjusted from the same-contract lot change in the F&O file (factor = old lot ÷ new lot, accepted when the open matches it within ±15%). Any other open more than 20% from the previous close is excluded as "possible corporate action" and voids open calls. The sector test and the sector source are dropped. Full rule: design doc, R13 History.
+
+## T1 — Kite-coupling dry run (4 Dec 2026, eng review D15)
+
+Method: a throwaway script (not in the repo) built `universe-2026-12-03` from the 3 Dec F&O file in the existing Kite universe format, wrote 43 sessions of CM bars (1 Oct–3 Dec, 9,360 rows) for its 218 members into a temporary local store through the store's own API, and ran `jobs/scan.js` `main()` with `--store local --dry-run` against it. The real `data/store` and Supabase were not touched. Extra downloads, same honest client: 20 CM files for October, plus 30 Sep.
+
+**Result: the scan core runs unchanged on NSE prices.** Coverage 218/218, no series refused. With Kite ticks: 0 calls — 15 buying and 10 selling stocks stop at `tick_unknown` (the saved Kite lists end in October). With NSE slab ticks fed in place of Kite's (each month's tick from the previous month-end close): **5 buying calls** (APLAPOLLO, ICICIGI, BLUESTARCO, INDUSINDBK, SRF) **and 2 selling** (KAYNES, SBICARD) for 3 Dec.
+
+**D6 check:** the slab tick from the 30 Sep close equals the Kite October tick for **213/213** members.
+
+Couplings hit, each with the task that removes it:
+
+| # | Coupling | How it showed | Removed by |
+|---|---|---|---|
+| 1 | Ticks come only from Kite monthly lists (`ticksFor`, MASTER) | 25 stock-sides `tick_unknown`, 0 calls | T5 (slab rule, D6) |
+| 2 | Universe document is the Kite format: `sources` must be the Kite NSE+NFO lists, members need Kite `instrumentToken`s, per-contract `tick`, rule `fno-stock-futures-1` | needed stand-ins to pass `parseUniverse` | T7 — an NSE universe format/rule (`nse-fo-listed-1`) read by `storedUniverse`; **new scope** |
+| 3 | Bars written through the local store are silently labelled `source = 'kite-day'`, `kite-day-1` (`barToRow` default) | NSE rows stored as Kite rows, no error | T3 (source per schema) |
+| 4 | Series are built as `priceBasis: 'source_adjusted'` with note "adjusted by Kite…" (`jobs/history.js` `ADJUSTMENT_NOTE`) | NSE raw prices carry Kite's adjustment label | T3 — use the existing `as_traded` basis for NSE; **new scope** |
+| 5 | Bar finality is 08:00 IST next day for every source (`makeStoredBar`) | a 4 Dec bar retrieved at 22:52 IST 4 Dec is refused | T3 (per-source finality, D14) |
+| 6 | Store schema hard-coded `market_xray` (schema.js:4, supabase/config.js:10) | not exercised (local store) | T2/T3 (D7) |
+| 7 | `jobs/calls.js` enters at 09:30 from Kite one-minute candles | read, not run | already covered: the card uses `src/ledger.js` daily-open mode (S5/Q2) |
+| 8 | Fetch log rows carry Kite fields (`kiteRequests`) | not exercised | T4 writes its own log or zero; no change needed to read |
+
+Nothing else in `src/scan.js`, `src/calendar.js` or the seal path assumed Kite.
+
+**Re-estimate:** Phase 1 stays about 1 week with Claude Code building. Couplings 1, 3, 5 and 6 were already in T2–T5. Couplings 2 and 4 are new and add about half a day, to T7 and T3. The scan core itself needs no change.

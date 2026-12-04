@@ -123,3 +123,22 @@ Items from the last probe review (2026-10-12). None changes a decision.
 - **Done 2026-10-12, probe/map.js, F&O fallback:** it stops on list-wide errors.
 - **probe/load.js:** name unexpected columns for every file (summarised for the wide bhavcopy files), or document that only deal files get this.
 - **probe/load.js:** print "(the latest availability time loaded)" only when something loaded.
+
+## Runs-itself design — deferred by the 4 Dec 2026 eng review
+
+- **Hosted showcase for friends and recruiters (D22).**
+  - *What:* a hosted page that shows how Market X-Ray works — the architecture, the write-once seal chain, the coin comparison and the honest-scoreboard method — using synthetic or old, anonymised examples. No live buy or sell calls until the SEBI gate in the design.
+  - *Why:* a link the owner can share to show engineering judgment, without the regulatory risk of sharing live calls.
+  - *Pros:* shareable as soon as Phase 1 is real; no SEBI exposure.
+  - *Cons:* a day or two of work that does not make the chain run.
+  - *Context:* the Phase 2 page stays on 127.0.0.1; the existing Netlify demo is synthetic and is the starting point. Design: docs/designs/market-xray-runs-itself-edge-lab.md, R18.
+  - *Effort:* human M, CC S. *Priority:* P2.
+  - *Depends on:* Phase 1's success criterion passing.
+- **Retire the iMessage notifier (D23).**
+  - *What:* remove the iMessage reminder from adapters/kite/morning.js, or point it at adapters/notify.js.
+  - *Why:* it never reached the phone (13 Oct); Telegram replaces it; two notify paths confuse the next change.
+  - *Pros:* one notify path.
+  - *Cons:* none once Phase 1 has passed; before that the laptop fallback (D16) may still use it.
+  - *Context:* design R19; write a retirement card per /test-audit for its tests.
+  - *Effort:* human S, CC S. *Priority:* P3.
+  - *Depends on:* Phase 1's success criterion passing.

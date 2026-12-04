@@ -34,6 +34,7 @@ export const ADAPTER_ERROR_CODES = Object.freeze({
   kite_rejected: 'Kite refused a request parameter.',
   bad_candle: 'A Kite candle failed validation.',
   already_sealed: 'A seal for that rule set and data day, or on the same previous hash, is already stored.',
+  nse_file_invalid: 'An NSE archive file is damaged, lacks a required column or is for another day.',
 });
 
 const MESSAGE_CAP = 300;

@@ -1,4 +1,4 @@
-// The storage tables of migrations 001 and 002, in SQL column order. Both stores and
+// The storage tables of migrations 001, 002 and 003, in SQL column order. Both stores and
 // the migration test read the table list from here, so code and SQL stay in step.
 
 export const SCHEMA = 'market_xray';
@@ -26,6 +26,18 @@ export const TABLES = Object.freeze({
   call_seals: table(['rule_set_id', 'data_date'], ['rule_set_id', 'data_date', 'seal_json', 'hash', 'prev_hash', 'sealed_at', 'inserted_at']),
 });
 
+/**
+ * The NSE twin schema of migration 003 (eng review D7): the same tables, except that call_seals adds
+ * cutoff_at (D9), plus job_steps, one row per daily-job step and a heartbeat per calendar day.
+ */
+export const NSE_SCHEMA = 'market_xray_nse';
+export const NSE_MIGRATION_VERSION = '003';
+export const NSE_TABLES = Object.freeze({
+  ...TABLES,
+  call_seals: table(['rule_set_id', 'data_date'], ['rule_set_id', 'data_date', 'seal_json', 'hash', 'prev_hash', 'sealed_at', 'cutoff_at', 'inserted_at']),
+  job_steps: table(['job', 'day', 'step'], ['job', 'day', 'step', 'done_at', 'detail']),
+});
+
 /** Columns of one table, in SQL order. */
 export function columnsOf(name) {
   if (!Object.hasOwn(TABLES, name)) throw new TypeError(`Unknown storage table ${String(name).slice(0, 40)}`);
@@ -34,10 +46,10 @@ export function columnsOf(name) {
 
 /** Columns that hold a timestamptz (PostgREST returns them as +00:00 with up to 6 fraction digits). */
 export const TIMESTAMP_COLUMNS = Object.freeze(['applied_at', 'started_at', 'lease_until', 'finished_at', 'fetched_at', 'last_reconcile_at',
-  'first_retrieved_at', 'retrieved_at', 'built_at', 'available_at', 'computed_at', 'sealed_at', 'inserted_at']);
+  'first_retrieved_at', 'retrieved_at', 'built_at', 'available_at', 'computed_at', 'sealed_at', 'inserted_at', 'cutoff_at', 'done_at']);
 
 /** Columns that hold jsonb. */
-export const JSON_COLUMNS = Object.freeze(['args', 'counts', 'restatement', 'document', 'result']);
+export const JSON_COLUMNS = Object.freeze(['args', 'counts', 'restatement', 'document', 'result', 'detail']);
 
 /** Columns of the market_xray.price_text domain. */
 export const PRICE_COLUMNS = Object.freeze(['open', 'high', 'low', 'close']);

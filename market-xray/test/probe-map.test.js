@@ -17,8 +17,8 @@ import { NSE_ROWS, NFO_ROWS, csvOf, dayOf, isPendingCode } from './_support/kite
 
 const LIST_AT = '2026-10-12T20:15:00+05:30';
 const MASTER = buildMaster([dayOf({ date: '2026-10-12', retrievedAt: LIST_AT })]);
-const CM = { TradDt: '2026-10-09', TckrSymb: 'SYNA', SctySrs: 'EQ', ISIN: 'INE000SYN001', LastPric: '689.80', ClsPric: '689.75', TtlTradgVol: '2300000' };
-const FO = { TradDt: '2026-10-09', TckrSymb: 'SYNA', FinInstrmTp: 'STF', XpryDt: '2026-10-27', OpnIntrst: '2651600', TtlTradgVol: '589400', ClsPric: '690.10' };
+const CM = { TradDt: '2026-10-09', FinInstrmId: '99001', TckrSymb: 'SYNA', SctySrs: 'EQ', ISIN: 'INE000SYN001', OpnPric: '684.00', HghPric: '692.00', LwPric: '681.50', LastPric: '689.80', ClsPric: '689.75', PrvsClsgPric: '683.20', TtlTradgVol: '2300000' };
+const FO = { TradDt: '2026-10-09', FinInstrmId: '99002', TckrSymb: 'SYNA', FinInstrmTp: 'STF', XpryDt: '2026-10-27', FinInstrmNm: 'SYNA26OCTFUT', OpnPric: '685.00', HghPric: '692.50', LwPric: '682.00', OpnIntrst: '2651600', TtlTradgVol: '589400', ClsPric: '690.10', PrvsClsgPric: '683.90', NewBrdLotQty: '500' };
 const DEAL = { Date: '09-OCT-2026', Symbol: 'SYNA', 'Security Name': 'Syna Industries', 'Client Name': 'Example Growth Fund (synthetic)',
   'Buy/Sell': 'BUY', 'Quantity Traded': '12,00,000', 'Trade Price / Wght. Avg. Price': '686.44', Remarks: '-' };
 const CTX = {
@@ -156,7 +156,7 @@ test('PROBE-7 the loader reads the Kite lists from --kite-dir, checks columns, t
     writeFileSync(files.cm, 'TradDt,Symbol\n2026-10-09,SYNA\n');
     const bad = [];
     assert.equal(run(base, (l) => bad.push(l)).ok, false);
-    assert.ok(bad.some((l) => l.includes('missing column(s) "TckrSymb"')));
+    assert.ok(bad.some((l) => l.includes('missing column(s) ') && l.includes('"TckrSymb"')));
     writeFileSync(files.cm, csv([{ ...CM, SctySrs: 'BE' }]));
     const skipped = run([...base, '--deals', files.deals, '--published-on', '2026-10-09'], () => {});
     assert.deepEqual(skipped.rejected.map((r) => r.code), ['not_found', 'skipped'], 'files that cannot be evaluated are reported, not dropped');
