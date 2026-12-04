@@ -1102,14 +1102,14 @@ Runtime evidence: Phase 0 by 7 Dec, D15 spike, about a week of build, backfill a
 Comparison grid:
 | Choice | Current | A | B | C | D |
 |---|---|---|---|---|---|
-| R15 deadline wording | "by 31 Dec 2026" | "10 consecutive trading days sealed (and cards by 09:10) within the first 20 trading days after the first seal; first seal by 31 Dec 2026"; the same window applies to D16's fallback criteria; owner task: data/nse-holidays-2027.json typed from NSE's circular by 28 Dec 2026 | keep "by 31 Dec 2026" | investigate: re-date after the D15 spike re-estimate | defer |
+| R15 deadline wording | "by 31 Dec 2026" | "10 consecutive trading days sealed (and cards by 09:10) within the first 20 trading days after the first seal; first seal by 31 Dec 2026"; the same window applies to D16's fallback criteria; owner task: market-xray/holidays/nse-2027.json typed from NSE's circular by 28 Dec 2026 | keep "by 31 Dec 2026" | investigate: re-date after the D15 spike re-estimate | defer |
 | R1–R14 | as recorded | unchanged | unchanged | unchanged | unchanged |
 Question D19:
 D19 — Change Phase 1's goal from "done by 31 Dec" to "10 days in a row within the first 20 trading days after the first seal", and add the 2027 holiday file as a dated task? ELI10: The first real seal can't come before mid-December. That leaves about 12 trading days to 31 Dec, so one bad morning after 17 Dec fails the goal for a reason that says nothing about whether the system works. Measuring from the first seal tests the system, not the calendar. The 2027 holiday file must also exist before 1 Jan or the job starts alerting. Stakes: a goal you fail by construction teaches nothing. Recommendation: A because it keeps the same bar (10 in a row) but makes it reachable and fair. Pros / cons: ✅ A: fair test; still has a hard date for the first seal ❌ A: the finish line moves into January ✅ B: tighter deadline ❌ B: likely fails for calendar reasons ✅ C: re-date with real numbers ❌ C: leaves the goal unsettled ✅ D: nothing now ❌ D: holiday file risk stays. Net: A.
 Header: Success date
 Options:
 A) Apply this change (recommended)
-Success = 10 consecutive trading days sealed by 08:45 with cards by 09:10, within the first 20 trading days after the first seal; first seal by 31 Dec 2026; D16's fallback uses the same window. Owner task: type data/nse-holidays-2027.json by 28 Dec 2026. Human ~10min / CC ~2min.
+Success = 10 consecutive trading days sealed by 08:45 with cards by 09:10, within the first 20 trading days after the first seal; first seal by 31 Dec 2026; D16's fallback uses the same window. Owner task: type market-xray/holidays/nse-2027.json by 28 Dec 2026. Human ~10min / CC ~2min.
 B) Keep this row's current value
 Keep "by 31 Dec 2026".
 C) Investigate before choosing
@@ -1119,7 +1119,7 @@ Leave this row unresolved; other rows unchanged.
 
 State: approved
 Actual answer: A) Apply this change (D19, owner, 2026-12-04)
-Accepted scope: Phase 1 success = 10 consecutive trading days sealed by 08:45 with cards by 09:10, within the first 20 trading days after the first seal; first seal by 31 Dec 2026; D16's fallback uses the same window; owner task: type data/nse-holidays-2027.json by 28 Dec 2026.
+Accepted scope: Phase 1 success = 10 consecutive trading days sealed by 08:45 with cards by 09:10, within the first 20 trading days after the first seal; first seal by 31 Dec 2026; D16's fallback uses the same window; owner task: type market-xray/holidays/nse-2027.json by 28 Dec 2026.
 History: none
 
 ### R16: delivery and index-close files in Phase 1 (outside voice O8, Low)
@@ -1241,7 +1241,7 @@ History: none
 8. Watchdog: healthchecks ping after the card, or after holiday/no-session is logged; alert if none by 09:10 IST.
 9. Telegram card, owner-only.
 - Storage: twin schema market_xray_nse (D7) with job_steps; call_seals there has cutoff_at, a trigger refusing late inserts by the database clock (D9) and an insane cutoff (D21), and no DELETE grant (D11).
-- **Success (D19):** 10 consecutive trading days sealed by 08:45 IST with cards by 09:10, within the first 20 trading days after the first seal; first seal by 31 Dec 2026; Supabase active through 8+ days including a weekend; a disabled job produces a watchdog alert. Owner: type data/nse-holidays-2027.json by 28 Dec 2026.
+- **Success (D19):** 10 consecutive trading days sealed by 08:45 IST with cards by 09:10, within the first 20 trading days after the first seal; first seal by 31 Dec 2026; Supabase active through 8+ days including a weekend; a disabled job produces a watchdog alert. Owner: type market-xray/holidays/nse-2027.json by 28 Dec 2026.
 
 ## Minor reviewer concerns R2-13…R2-29 — folded in
 
@@ -1358,6 +1358,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: Section 1 A1/A3, Section 2 Q3, O5 — D2, D4, D10, D18
   - Files: jobs/daily.js, jobs/scan.js, data/nse-holidays-2026.json, test/daily-job.test.js
   - Verify: fake-clock table test passes
+  - Built 5 Dec 2026: jobs/daily.js (`npm run daily`), job_steps in both stores, holidays/nse-2026.json (15 holidays and the 8 Nov Muhurat session, from NSE circular NSE/CMTR/71775 as published by two sites), scan options expectedD/cutoffAt/corporateActions, SPEC rule DAILY, DAILY-1..7. Changed from plan: the holiday file lives in market-xray/holidays/, not data/, because data/ is gitignored and the workflow needs the file in the repository; a fetch step's detail holds the day's possible corporate actions, which the seal and the card's ledger read back. Open: NSE_RULE_SET is unfrozen, so every seal step fails until the freeze; bars are fetched for universe members only, so a stock that leaves the universe while a call is open stops getting bars; a full session on a listed weekday holiday is never fetched (the list is trusted)
 - [ ] **T9 (P1, human: ~3h / CC: ~15min)** — notify — Telegram card + healthchecks ping after card/holiday
   - Surfaced by: design steps 8–9, Section 2 Q5
   - Files: adapters/notify.js, test/notify.test.js

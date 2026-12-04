@@ -8,7 +8,7 @@ import { AdapterError } from '../errors.js';
 import { chainOf } from './schema.js';
 import {
   alreadySealed, barToRow, missedCutoff, purgeRefused, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
-  logToRow, makeCachedResult, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun, rowToSeal, rowToSeries,
+  jobStepToRow, logToRow, makeCachedResult, makeJobStep, makeSeriesState, noJobSteps, rowToJobStep, stepAlreadyDone, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun, rowToSeal, rowToSeries,
   rowToUniverse, runToRow, runningRun, sameUniverse, sealToRow, seriesConflict, seriesToRow, storeLocked, storedBars, summarizeSizes, toInstant, universeToRow,
   unknownRun,
 } from './rows.js';
@@ -275,6 +275,27 @@ export function makeSupabaseStore({ client, chain = 'kite', now = Date.now, warn
     return rows.map(rowToSeal);
   }
 
+  /** Record a done step of the daily job (NSE chain); done_at is the database's now(). */
+  async function putJobStep(input) {
+    if (profile.name !== 'nse') throw noJobSteps();
+    const s = makeJobStep(input);
+    const row = jobStepToRow(s);
+    try {
+      await client.insert('job_steps', [row], { columns: Object.keys(row) });
+    } catch (error) {
+      if (error instanceof AdapterError && error.pgCode === '23505') throw stepAlreadyDone(s);
+      throw error;
+    }
+    return { written: 1 };
+  }
+
+  /** Done steps of a job, by day then step; `day` and `step` narrow it. */
+  async function getJobSteps({ job, day, step } = /** @type {any} */ ({})) {
+    if (profile.name !== 'nse') throw noJobSteps();
+    const filters = [eq('job', job), ...(day === undefined ? [] : [eq('day', day)]), ...(step === undefined ? [] : [eq('step', step)])];
+    return (await client.selectAll('job_steps', { filters, order: 'day.asc,step.asc' })).map(rowToJobStep);
+  }
+
   async function prune({ universeBefore, runsBefore } = {}) {
     let universe = 0;
     let runs = 0;
@@ -341,6 +362,6 @@ export function makeSupabaseStore({ client, chain = 'kite', now = Date.now, warn
   return Object.freeze({
     kind: 'supabase', chain: profile.name, where, warnings: frozenWarnings,
     ready, beginRun, renewLease, finishRun, getRun, putUniverseSnapshot, getUniverseSnapshot, getSeriesStates, getBars, appendBars, replaceSeries,
-    markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, prune, status, securityReport, latestBarSession, purgeAll,
+    markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, putJobStep, getJobSteps, prune, status, securityReport, latestBarSession, purgeAll,
   });
 }

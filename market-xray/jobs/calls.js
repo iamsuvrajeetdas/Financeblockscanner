@@ -282,6 +282,17 @@ async function readEntryPrices({ missing, prices, store, env, asOfMs, now, fetch
   return found;
 }
 
+/** Add to `rows` the stored bars of each called symbol not in it (its stock may have left the universe), when they match their fingerprint. */
+export async function addCallBars(store, rows, symbols) {
+  for (const symbol of [...new Set(symbols)].filter((s) => !rows.has(s))) {
+    const { state, bars } = await store.getBars({ instrumentKey: `NSE:EQ:${symbol}:EQ`, include: 'all' });
+    const sorted = [...bars].sort((a, b) => (a.sessionDate < b.sessionDate ? -1 : 1));
+    if (state !== null && barRowsFingerprint(sorted.map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }))) === state.fingerprint) {
+      rows.set(symbol, sorted);
+    }
+  }
+}
+
 /**
  * Settle every seal on read, print the Calls view and write the board.
  * @param {{ argv?: string[], env?: Record<string, string | undefined>, print?: (line: string) => void, now?: () => number, store?: any,
@@ -312,14 +323,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
     const coin = coinDraw({ seal, u: (i) => coinU(hash, i) });
     return [...seal.buying, ...seal.selling].map((c) => c.symbol).concat(coin.buying, coin.selling).map((symbol) => ({ symbol, D: seal.dataDate }));
   });
-  const symbols = new Set(calls.map((c) => c.symbol));
-  for (const symbol of [...symbols].filter((s) => !rows.has(s))) {
-    const { state, bars } = await store.getBars({ instrumentKey: `NSE:EQ:${symbol}:EQ`, include: 'all' });
-    const sorted = [...bars].sort((a, b) => (a.sessionDate < b.sessionDate ? -1 : 1));
-    if (state !== null && barRowsFingerprint(sorted.map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }))) === state.fingerprint) {
-      rows.set(symbol, sorted);
-    }
-  }
+  await addCallBars(store, rows, calls.map((c) => c.symbol));
   // The 09:30 price each call needs: on its first full session after D, or today once 09:30 has passed when D is the latest session.
   const short = confirmedShortIndexes(calendar);
   const full = calendar.sessions.filter((_, k) => !short.has(k));

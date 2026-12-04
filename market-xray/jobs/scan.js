@@ -17,12 +17,13 @@ import { formatPrice } from '../src/price.js';
 import { addDays } from '../src/exact.js';
 import { formatDate, istDate, parseInstant } from '../src/time.js';
 import { SEP, formatCount } from '../src/text.js';
-import { buildSessionCalendar } from '../src/calendar.js';
+import { buildSessionCalendar, confirmedShortIndexes } from '../src/calendar.js';
 import { PROPOSED_COMPARISON } from '../src/comparison-definition.js';
 import { RULE_SET } from '../src/rule-sets.js';
 import { canonicalJson } from '../src/canonical.js';
 import { dataDay, scanDay } from '../src/scan.js';
 import { slabTicks } from '../src/ticks.js';
+import { unavailableOn } from '../src/corporate-actions.js';
 import { AdapterError, isAdapterError } from '../adapters/errors.js';
 import { openHistoryStore } from '../adapters/storage/store.js';
 import { DATA_DIR, loadMaster, sha256Hex } from '../adapters/kite/files.js';
@@ -121,12 +122,14 @@ function printSeal(print, seal, status) {
 
 /**
  * Scan the data day and seal it.
+ * The daily job (jobs/daily.js) also passes expectedD (D18: a different D seals nothing and is reported as a mismatch),
+ * cutoffAt (the NSE chain's seal cutoff, D9) and corporateActions (each symbol's possible corporate-action dates, D17).
  * @param {{ argv?: string[], env?: Record<string, string | undefined>, print?: (line: string) => void, now?: () => number, store?: any,
- *   ruleSet?: typeof RULE_SET, kiteDir?: string }} [options]
- * @returns {Promise<{ ok: boolean, sealed: boolean, alreadySealed?: boolean, hash?: string, seal?: object }>}
+ *   ruleSet?: typeof RULE_SET, kiteDir?: string, expectedD?: string, cutoffAt?: string, corporateActions?: Record<string, string[]> }} [options]
+ * @returns {Promise<{ ok: boolean, sealed: boolean, alreadySealed?: boolean, hash?: string, seal?: object, mismatch?: { expected: string, saw: string | null } }>}
  */
 export async function main({ argv = process.argv.slice(2), env = process.env, print = console.log, now = Date.now, store: injectedStore, ruleSet = RULE_SET,
-  kiteDir = DATA_DIR } = {}) {
+  kiteDir = DATA_DIR, expectedD, cutoffAt, corporateActions = {} } = {}) {
   const args = parseScanArgs(argv);
   const asOfMs = now();
   const asOf = new Date(asOfMs).toISOString();
@@ -147,6 +150,10 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
   let day = await loadDay(store, (await store.latestBarSession()) ?? istDate(asOfMs), asOfMs, asOf);
   if (day.D !== null && day.universe.date > day.D) day = await loadDay(store, day.D, asOfMs, asOf);
   const D = day.D;
+  if (expectedD !== undefined && D !== expectedD) {
+    print(`Expected data day ${expectedD}, but the stored bars give ${D ?? 'none'}: nothing is sealed.`);
+    return { ok: false, sealed: false, mismatch: { expected: expectedD, saw: D } };
+  }
   if (D === null) {
     print(`No usable daily bars are stored for universe-${day.universe.date}: run npm run bars:fetch first.`);
     return { ok: false, sealed: false };
@@ -162,7 +169,11 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
     return { ok: true, sealed: false, alreadySealed: true };
   }
 
-  const stocks = day.universe.members.map(({ symbol }) => (day.series.has(symbol) ? { symbol, series: day.series.get(symbol) }
+  const short = confirmedShortIndexes(day.calendar);
+  const fullSessions = day.calendar.sessions.filter((_, k) => !short.has(k));
+  const zone = ruleSet.constants['zone-daily-1'];
+  const gapped = (symbol) => unavailableOn({ sessions: fullSessions, D, actionDates: corporateActions[symbol] ?? [], zone });
+  const stocks = day.universe.members.map(({ symbol }) => (day.series.has(symbol) ? { symbol, series: day.series.get(symbol), ...(gapped(symbol) ? { corporateAction: true } : {}) }
     : day.refused.get(symbol).reasonCode === 'bars_refused' ? { symbol, error: true } : { symbol }));
   const ticks = nseSource === undefined ? ticksFor(day.universe.members, D, kiteDir, print) : slabTicks(day.series, nseSource);
   const result = scanDay({ asOf, calendar: day.calendar, stocks, ticks, constants: ruleSet.constants });
@@ -189,7 +200,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
   const sealJson = canonicalJson(seal);
   const hash = sealHash(sealJson, prevHash);
   try {
-    await store.putSeal({ ruleSetId, dataDate: D, sealJson, hash, prevHash, sealedAt });
+    await store.putSeal({ ruleSetId, dataDate: D, sealJson, hash, prevHash, sealedAt, ...(cutoffAt === undefined ? {} : { cutoffAt }) });
   } catch (error) {
     // Sealed meanwhile, by another run or by a retried write of this one: print what is stored.
     const existing = isAdapterError(error, 'already_sealed') ? (await store.getSeals({ ruleSetId })).find((s) => s.dataDate === D) : undefined;

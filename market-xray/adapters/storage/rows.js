@@ -447,6 +447,39 @@ export function rowToSeal(row) {
   });
 }
 
+// ---------- JobStep (NSE chain, migration 003) ----------
+
+export const JOB_STEP_JOBS = Object.freeze(['daily', 'heartbeat']);
+const JOB_STEP = /^[a-z-]{1,20}$/;
+const JOB_STEP_DETAIL_BYTES = 4096;
+
+/** One done step of the daily job, or a calendar day's heartbeat: write-once, keyed by (job, day, step). */
+export function makeJobStep(input) {
+  const kind = 'JobStep';
+  checkShape(kind, input, ['job', 'day', 'step', 'detail'], ['doneAt']);
+  const job = oneOf(kind, 'job', input.job, JOB_STEP_JOBS);
+  const day = dateField(kind, 'day', input.day);
+  const step = pattern(kind, 'step', input.step, JOB_STEP, 'a step of a-z and -, at most 20 characters');
+  const detail = jsonObject(kind, 'detail', input.detail);
+  if (Buffer.byteLength(JSON.stringify(detail)) > JOB_STEP_DETAIL_BYTES) {
+    throw fail(kind, 'detail', 'bad_quantity', `detail is over ${JOB_STEP_DETAIL_BYTES} bytes`, Buffer.byteLength(JSON.stringify(detail)), `at most ${JOB_STEP_DETAIL_BYTES}`, 'Record counts and the few names that matter.');
+  }
+  return deepFreeze({ job, day, step, detail, ...(input.doneAt === undefined ? {} : { doneAt: instantField(kind, 'doneAt', input.doneAt) }) });
+}
+
+export const jobStepToRow = (s) => ({ job: s.job, day: s.day, step: s.step, detail: s.detail });
+export const rowToJobStep = (row) => makeJobStep({ job: row.job, day: row.day, step: row.step, detail: row.detail, doneAt: canonicalInstant(row.done_at, { kind: 'JobStep', field: 'done_at' }) });
+
+export function stepAlreadyDone(s) {
+  return new AdapterError({ code: 'already_sealed', area: 'storage', problem: `job step ${s.job} ${s.day} ${s.step} is already recorded`,
+    hint: 'A job step is write-once; the daily job skips steps already done.' });
+}
+
+/** job_steps exists on the NSE chain only (migration 003). */
+export function noJobSteps() {
+  return new TypeError('job_steps exist on the NSE chain only (migration 003)');
+}
+
 /** purgeAll on the NSE chain: the job has no delete grant there (D11); the owner deletes in the SQL editor. */
 export function purgeRefused() {
   return new AdapterError({ code: 'permission_denied', area: 'storage purge', problem: 'the NSE chain (market_xray_nse) is never purged by code',

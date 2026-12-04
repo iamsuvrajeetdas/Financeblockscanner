@@ -19,7 +19,7 @@ import { AdapterError } from '../errors.js';
 import { chainOf } from './schema.js';
 import {
   alreadySealed, barToRow, missedCutoff, purgeRefused, checkInclude, checkInstrumentKey, checkResultKey, checkRuleSetId, checkVersion, cutoffInstant, duplicateSnapshot, finishFields,
-  isInstrumentKey, logToRow, makeCachedResult, makeRun, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun,
+  isInstrumentKey, jobStepToRow, logToRow, makeCachedResult, makeJobStep, noJobSteps, rowToJobStep, stepAlreadyDone, makeRun, makeSeriesState, makeUniverseRow, markUpdates, resultToRow, rowToBar, rowToLog, rowToResult, rowToRun,
   rowToSeal, rowToSeries, rowToUniverse, runToRow, runningRun, sameUniverse, sealToRow, seriesConflict, seriesToRow, storeLocked, storedBars, toInstant,
   universeToRow, unknownRun,
 } from './rows.js';
@@ -40,6 +40,7 @@ const NAMED = Object.freeze({
   universeFile: new RegExp(`^${DATE_TEXT}\\.json${TMP}$`),
   fetchLogFile: new RegExp(`^${DATE_TEXT}-${UUID_TEXT}\\.json${TMP}$`),
   sealFile: new RegExp(`^rs-[0-9a-f]{12}_${DATE_TEXT}\\.json${TMP}$`),
+  jobStepFile: new RegExp(`^(?:daily|heartbeat)_${DATE_TEXT}_[a-z-]{1,20}\\.json${TMP}$`),
 });
 
 /** True when a folder or file name is encodeURIComponent of an instrument key, as the store writes it. */
@@ -487,6 +488,27 @@ export function makeLocalStore({ dir, chain = 'kite', now = Date.now, newId = ra
     return readSeals(checkRuleSetId(ruleSetId));
   }
 
+  /** Record a done step of the daily job (NSE chain): write-once, like job_steps in migration 003. */
+  async function putJobStep(input) {
+    if (profile.name !== 'nse') throw noJobSteps();
+    const s = makeJobStep(input);
+    ensureVersion();
+    try {
+      writeJson(`job-steps/${s.job}_${s.day}_${s.step}.json`, { ...jobStepToRow(s), done_at: new Date(now()).toISOString() }, { exclusive: true });
+    } catch (error) {
+      if (error.code === 'EEXIST') throw stepAlreadyDone(s);
+      throw error;
+    }
+    return { written: 1 };
+  }
+
+  /** Done steps of a job, by day then step; `day` and `step` narrow it. */
+  async function getJobSteps({ job, day, step } = /** @type {any} */ ({})) {
+    if (profile.name !== 'nse') throw noJobSteps();
+    return list('job-steps').filter((n) => NAMED.jobStepFile.test(n) && n.startsWith(`${job}_`)).map((n) => rowToJobStep(readJson(`job-steps/${n}`, null)))
+      .filter((s) => (day === undefined || s.day === day) && (step === undefined || s.step === step));
+  }
+
   /** The NSE chain's seals need a cutoff and are refused after it, as migration 003's trigger does by the database clock (D9). */
   function checkCutoff(row) {
     const has = row.cutoff_at !== undefined;
@@ -544,6 +566,7 @@ export function makeLocalStore({ dir, chain = 'kite', now = Date.now, newId = ra
     counts.computed_results = list('results').filter((n) => n.endsWith('.json') && isKeyFolder(n.slice(0, -'.json'.length)))
       .reduce((n, name) => n + readRows(`results/${name}`, rowToResult).length, 0);
     counts.call_seals = list('seals').filter((n) => NAMED.sealFile.test(n)).length;
+    if (Object.hasOwn(counts, 'job_steps')) counts.job_steps = list('job-steps').filter((n) => NAMED.jobStepFile.test(n)).length;
     return counts;
   }
 
@@ -609,6 +632,6 @@ export function makeLocalStore({ dir, chain = 'kite', now = Date.now, newId = ra
   return Object.freeze({
     kind: 'local', chain: profile.name, where, warnings: Object.freeze([]), dir: root,
     ready, beginRun, renewLease, finishRun, getRun, putUniverseSnapshot, getUniverseSnapshot, getSeriesStates, getBars, appendBars, replaceSeries,
-    markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, prune, status, securityReport, latestBarSession, purgeAll,
+    markBars, putFetchLog, getFetchLog, getResult, putResult, putSeal, getSeals, putJobStep, getJobSteps, prune, status, securityReport, latestBarSession, purgeAll,
   });
 }
