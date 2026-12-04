@@ -26,6 +26,8 @@ import { openHistoryStore } from '../adapters/storage/store.js';
 import { MAX_RESULT_BYTES, jsonbTextBytes } from '../adapters/storage/rows.js';
 import { canonicalUniverseJson, memberInstrumentKey, parseUniverse, universeEquityInstrument } from '../adapters/kite/universe.js';
 import { sha256Hex } from '../adapters/kite/files.js';
+import { canonicalNseUniverseJson, nseEquityInstrument, parseNseUniverse } from '../adapters/nse/universe.js';
+import { NSE_RULE_SET } from '../src/rule-sets.js';
 
 export const HISTORY_SOURCE_ID = 'daily-bars';
 export const ADJUSTMENT_NOTE = 'adjusted by Kite for splits, bonuses, rights and similar actions (reported)';
@@ -108,7 +110,8 @@ function knownCode(error) {
 }
 
 /**
- * The stored universe snapshot on or before a date, checked against its seal.
+ * The stored universe snapshot on or before a date, checked against its seal: a Kite snapshot, or on the NSE
+ * chain an NSE universe (adapters/nse/universe.js).
  * @returns {Promise<{ row: any, universe: any }>}
  */
 export async function storedUniverse(store, onOrBefore, area = AREA) {
@@ -117,8 +120,9 @@ export async function storedUniverse(store, onOrBefore, area = AREA) {
     throw new AdapterError({ code: 'config_missing', area, problem: `no universe snapshot is stored on or before ${onOrBefore}`,
       hint: 'Run npm run bars:fetch first; it mirrors the universe into the store.' });
   }
-  const universe = parseUniverse(row.document);
-  if (sha256Hex(canonicalUniverseJson(universe)) !== universe.contentHash) {
+  const nse = (store.chain ?? 'kite') === 'nse';
+  const universe = nse ? parseNseUniverse(row.document) : parseUniverse(row.document);
+  if (sha256Hex(nse ? canonicalNseUniverseJson(universe) : canonicalUniverseJson(universe)) !== universe.contentHash) {
     throw new AdapterError({ code: 'store_corrupt', area, problem: `the stored universe of ${universe.date} does not match its seal`,
       hint: 'Run npm run bars:fetch again to mirror the sealed snapshot.' });
   }
@@ -165,7 +169,10 @@ export async function loadSeries(store, { row, universe }, asOfMs) {
       continue;
     }
     try {
-      series.set(member.symbol, seriesFromRows({ id: `bars:${key}:${state.fingerprint}`, instrument: universeEquityInstrument(universe, member.symbol), rows,
+      // The NSE chain has no Kite instrument row: the series' identity takes the NSE slab ticks from its own closes.
+      const instrument = store.chain === 'nse' ? nseEquityInstrument(universe, member.symbol, rows, NSE_RULE_SET.constants['source-nse-1'])
+        : universeEquityInstrument(universe, member.symbol);
+      series.set(member.symbol, seriesFromRows({ id: `bars:${key}:${state.fingerprint}`, instrument, rows,
         availableAt: state.fetchedAt, provenance: state.provenance, chain: store.chain ?? 'kite' }));
       rowsBySymbol.set(member.symbol, rows);
     } catch (error) {

@@ -128,3 +128,15 @@ Every slab is covered: 34 members at ₹0.01, 67 at ₹0.05, 91 at ₹0.1, 9 at 
 `detectActions` (`src/corporate-actions.js`) with the `NSE_RULE_SET` thresholds (±15% lot match, 20% gap) was run on the real F&O and CM files of 27 → 30 Nov 2026, the only consecutive pair of F&O files downloaded. Result: 218 underlyings, 1 action, `TECHM split_or_bonus f = 1/2 (600 → 1,200)`. No false gap and no lot revision. The other large gaps T0 found that day (INTERARCH and others) are not F&O stocks, so they are outside the universe and not checked. CORP-1 keeps TECHM's real lines as a test.
 
 One rule was added to D17's as written: a lot change counts as a split only when the open is also nearer f than 1. Without it, a routine revision such as 600 → 550 (f ≈ 1.09) on a quiet day sits inside ±15% of f and would shift history by 9%. A lot change on a day with a gap over 20% that does not match f is a possible corporate action, not a revision, so a demerger that also moves the lot is excluded, not adjusted or kept. Not yet seen in a file: a demerger, rights issue or special dividend.
+
+## T7 — NSE universe from real F&O files (5 Dec 2026, eng review R2-24)
+
+`buildNseUniverse` → seal → `parseNseUniverse` on the real F&O files of 27 Nov, 30 Nov and 3 Dec 2026:
+
+| Day | F&O rows | Stock-futures contracts | No-trade contracts kept | Members |
+|---|---|---|---|---|
+| 27 Nov | 35,425 | 651 | 18 | 218 |
+| 30 Nov | 37,007 | 651 | 12 | 218 |
+| 3 Dec | 38,576 | 651 | 18 | 218 |
+
+On none of these days did a stock have no futures trade at all; NSE-8 covers that case with PRESTIGE's real no-trade 27 Feb contract. Against the Kite universe of 16 Oct (213 members), the NSE universe adds 9 stocks (ACUTAAS, APARINDS, COROMANDEL, CUB, DATAPATTNS, ICICILIFE, KARURVYSYA, NAVINFLUOR, SYRMA) and drops 4 (BAJAJHLDNG, ICICIPRULI, IEX, IREDA). Most of this is NSE's F&O list changes since October. ICICIPRULI → ICICILIFE looks like a symbol change: stored series are keyed by symbol, so the backfill must check renames before it joins old and new bars.

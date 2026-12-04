@@ -13,6 +13,8 @@ import { openHistoryStore, STORE_KINDS, DEFAULT_STORE_DIR, DEFAULT_NSE_STORE_DIR
 import { loadSeries, storedUniverse, NSE_ADJUSTMENT_NOTE, ADJUSTMENT_NOTE } from '../jobs/history.js';
 import { universeRowFor } from '../adapters/kite/daily-bars.js';
 import { syntheticUniverse } from './_support/fake-kite.js';
+import { nseUniverseRow } from './_support/nse-universe.js';
+import { formatPrice } from '../src/price.js';
 import { NSE_TABLES } from '../adapters/storage/schema.js';
 import { caveatHash } from '../adapters/storage/ack.js';
 import { main as purgeMain } from '../adapters/storage/purge.js';
@@ -461,7 +463,7 @@ test('STORE-24 Supabase NSE chain: market_xray_nse, migration 003, the trigger\'
   await rejectsCode(makeSupabaseStore({ client, chain: 'kite' }).ready(), 'migration_mismatch');
 });
 
-test('STORE-25 NSE series read back final at the close and labelled as NSE prices, not "adjusted by Kite"', async () => {
+test('STORE-25 NSE series read back final at the close, labelled as NSE prices, not "adjusted by Kite", from an NSE universe with slab ticks', async () => {
   const clock = makeClock(); // 22:00 IST on 12 Oct
   const nse = makeLocalStore({ dir: join(tempDir('mx-nse-'), 'store'), chain: 'nse', now: clock.now });
   const kite = makeLocalStore({ dir: join(tempDir('mx-kite-'), 'store'), now: clock.now });
@@ -471,12 +473,15 @@ test('STORE-25 NSE series read back final at the close and labelled as NSE price
     const { barRowsFingerprint } = await import('../src/bars.js');
     const fingerprint = barRowsFingerprint(bars.map((b) => ({ date: b.sessionDate, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume })));
     await store.replaceSeries({ state: stateFor('SYNA', bars, { fingerprint }), bars });
-    await store.putUniverseSnapshot(universeRowFor(syntheticUniverse('2026-10-12'), 'synthetic'));
+    await store.putUniverseSnapshot(store === nse ? nseUniverseRow('2026-10-12', ['SYNA']) : universeRowFor(syntheticUniverse('2026-10-12'), 'synthetic'));
   }
   const read = async (store) => (await loadSeries(store, await storedUniverse(store, '2026-10-12'), clock.now())).series.get('SYNA');
   const ns = await read(nse);
   assert.deepEqual([ns.finality, ns.adjustmentNote], ['close_1530', NSE_ADJUSTMENT_NOTE]);
   assert.doesNotMatch(ns.adjustmentNote, /Kite/);
+  assert.deepEqual(ns.instrument.tickSchedule.map((e) => [e.from, formatPrice(e.tick)]), [['2026-10-01', '0.1']], 'the NSE slab of the 30 Sep close, 1022.75');
+  const kiteAsNse = { chain: 'nse', getUniverseSnapshot: (q) => kite.getUniverseSnapshot(q) };
+  await assert.rejects(storedUniverse(kiteAsNse, '2026-10-12'), /not an NSE universe/, 'a Kite snapshot is never read as an NSE universe');
   const ks = await read(kite);
   assert.deepEqual([Object.hasOwn(ks, 'finality'), ks.adjustmentNote], [false, ADJUSTMENT_NOTE]);
 });

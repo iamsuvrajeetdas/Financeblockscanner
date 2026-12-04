@@ -13,6 +13,7 @@ import { GENESIS_HASH, main, parseScanArgs, ruleSetIdentity, sealHash } from '..
 import { MEMBERS, SESSIONS, memberRows, makeClock, syntheticUniverse } from './_support/fake-kite.js';
 import { NSE_ROWS, NFO_ROWS, csvOf } from './_support/kite-lists.js';
 import { testTempDir } from './_support/no-network.js';
+import { nseUniverseRow } from './_support/nse-universe.js';
 
 const RUN = '00000000-0000-4000-8000-000000000001';
 const FROZEN = Object.freeze({ ...RULE_SET, frozenAt: '2026-10-01T00:00:00+05:30', constantsHash: ruleSetIdentity().constantsHash });
@@ -189,4 +190,16 @@ test('SEAL-8 the NSE rule set rounds zones to NSE\'s price slabs from the stored
   assert.ok(!w.lines.some((l) => l.startsWith('Warning:')), 'no instrument list is looked for');
   const kite = await w.run(['--dry-run'], { kiteDir: testTempDir('no-kite-') });
   assert.deepEqual(kite.seal.reasons.SYNA.buying, { reason: 'tick_unknown' }, 'the Kite rule set still needs the lists');
+});
+
+test('SEAL-9 the NSE rule set on an NSE store end to end: an NSE universe, NSE series, slab ticks, no Kite file read', async () => {
+  const clock = makeClock('2026-10-13T08:40:00+05:30'); // after the fixture's 08:30 fetch
+  const store = makeLocalStore({ dir: testTempDir('scan-nse-'), chain: 'nse', now: clock.now });
+  await store.putUniverseSnapshot(nseUniverseRow('2026-10-12', MEMBERS.map((m) => m.symbol).sort()));
+  await fetchThrough(store, '2026-10-12', 1);
+  const lines = [];
+  const dry = await main({ argv: ['--dry-run'], env: {}, print: (l) => lines.push(l), now: clock.now, store, kiteDir: testTempDir('no-kite-'), ruleSet: NSE_RULE_SET });
+  assert.equal(dry.ok, true, lines.join('\n'));
+  assert.deepEqual([dry.seal.dataDate, dry.seal.universeDate, dry.seal.coverage], ['2026-10-12', '2026-10-12', { members: 4, withBar: 4 }]);
+  assert.deepEqual(dry.seal.buying.map((c) => [c.symbol, c.zoneLow, c.zoneHigh]), [['SYNA', '880.00', '889.00']]);
 });

@@ -1348,10 +1348,12 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Verify: one test row per action type, plus TECHM 30 Nov (f = 0.5) from the real F&O lines
   - Built 5 Dec 2026: src/corporate-actions.js (`detectActions`, `backAdjust`, `unavailableOn`); `corporate-actions-1` { lotMatchPct 15, gapPct 20 } in `NSE_RULE_SET`; scan reason `corporate_action` (left out of the coin pool); `callLedger` `voids` closes a call open across a possible corporate action at the last valid close (`voided_corporate_action`); a split needs no ledger change, since the ledger restates calls from back-adjusted bars. CORP-1..4, SCAN-7, LEDGER-12; 580/580 in three time zones. Real 27 → 30 Nov files: 1 action of 218 underlyings, TECHM f = 1/2 (PROBE_1B.md, T6)
   - Changed from D17: a split also needs the open nearer f than 1, so a quiet small revision (600 → 550) is not read as a split; an unmatched lot change on a >20% gap is a possible corporate action, not a revision. Open: storing the detected actions, back-adjusting stored bars and passing `corporateAction`/`voids` from the store is T8's daily job
-- [ ] **T7 (P1, human: ~4h / CC: ~20min)** — nse — Point-in-time universe from listed F&O contracts, in an NSE universe format/rule that storedUniverse reads (the Kite format needs Kite lists and tokens — T1)
+- [x] **T7 (P1, human: ~4h / CC: ~20min)** — nse — Point-in-time universe from listed F&O contracts, in an NSE universe format/rule that storedUniverse reads (the Kite format needs Kite lists and tokens — T1)
   - Surfaced by: R2-24, T1
   - Files: adapters/nse/archive.js, adapters/nse/universe.js, jobs/history.js, test/nse-archive.test.js
   - Verify: zero-trade contract keeps its stock in the universe
+  - Built 5 Dec 2026: adapters/nse/universe.js (`buildNseUniverse`, `canonicalNseUniverseJson`, `parseNseUniverse`, `nseEquityInstrument`); `storedUniverse` reads the NSE format on the NSE store and refuses a Kite snapshot there; NSE series take identity ticks from the slab month rule. NSE-8..10, SEAL-9 (NSE store end to end), STORE-25 updated. Real 27 Nov / 30 Nov / 3 Dec files: 218 members, 651 contracts, 12–18 no-trade contracts kept (PROBE_1B.md, T7). archive.js needed no change
+  - Open: ICICIPRULI → ICICILIFE looks like a symbol rename; the 400-session backfill must handle renames before joining series. Writing the day's universe to the store is T8's job
 - [ ] **T8 (P1, human: ~1d / CC: ~40min)** — job — jobs/daily.js `--due`/`--step`, job_steps, heartbeat, holiday file, expected-D handshake, Muhurat rule
   - Surfaced by: Section 1 A1/A3, Section 2 Q3, O5 — D2, D4, D10, D18
   - Files: jobs/daily.js, jobs/scan.js, data/nse-holidays-2026.json, test/daily-job.test.js
