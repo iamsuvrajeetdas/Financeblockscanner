@@ -5,7 +5,7 @@ import './_support/no-network.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canonicalJson } from '../src/canonical.js';
-import { RULE_SET } from '../src/rule-sets.js';
+import { NSE_RULE_SET, RULE_SET } from '../src/rule-sets.js';
 import { makeLocalStore } from '../adapters/storage/local-store.js';
 import { universeRowFor, barsFingerprint } from '../adapters/kite/daily-bars.js';
 import { writeListFiles } from '../adapters/kite/files.js';
@@ -178,4 +178,15 @@ test('SEAL-6 without a list of D\'s month, zones based in the month before resol
     'a September base rounds to September\'s tick');
   const october = await seeded({ listsAt: '2026-09-30T20:15:00+05:30' });
   assert.deepEqual((await october.run(['--dry-run'])).seal.reasons.SYNA.buying, { reason: 'tick_unknown' }, 'an October base has no tick yet');
+});
+
+test('SEAL-8 the NSE rule set rounds zones to NSE\'s price slabs from the stored closes and reads no instrument list (D6)', async () => {
+  const w = await seeded();
+  const dry = await w.run(['--dry-run'], { ruleSet: NSE_RULE_SET, kiteDir: testTempDir('no-kite-') });
+  assert.equal(dry.ok, true, w.lines.join('\n'));
+  assert.deepEqual(dry.seal.buying.map((c) => [c.symbol, c.zoneLow, c.zoneHigh]), [['SYNA', '880.00', '889.00']], 'SYNA closed September under ₹1,000: 0.05');
+  assert.equal(dry.seal.ruleSetId, ruleSetIdentity(NSE_RULE_SET).ruleSetId);
+  assert.ok(!w.lines.some((l) => l.startsWith('Warning:')), 'no instrument list is looked for');
+  const kite = await w.run(['--dry-run'], { kiteDir: testTempDir('no-kite-') });
+  assert.deepEqual(kite.seal.reasons.SYNA.buying, { reason: 'tick_unknown' }, 'the Kite rule set still needs the lists');
 });

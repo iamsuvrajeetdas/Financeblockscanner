@@ -3,7 +3,8 @@
 //
 // Seals the slice 5 scan of the data day D into the store (SPEC.md §17). D is the latest
 // full session whose daily bars are final; the universe is D's snapshot, or the latest one
-// at most 3 days older; ticks come from the instrument lists in data/kite (MASTER). The
+// at most 3 days older; ticks come from the instrument lists in data/kite (MASTER), or, for a
+// rule set with NSE sources, from NSE's price slabs on the stored NSE bars (D6). The
 // scan stops when fewer than 95% of the members have D's bar, and refuses to seal while
 // the rule set is not frozen or its constants differ from the pinned hash. A day already
 // sealed prints its seal and exits 0. --dry-run writes nothing and works before the
@@ -21,6 +22,7 @@ import { PROPOSED_COMPARISON } from '../src/comparison-definition.js';
 import { RULE_SET } from '../src/rule-sets.js';
 import { canonicalJson } from '../src/canonical.js';
 import { dataDay, scanDay } from '../src/scan.js';
+import { slabTicks } from '../src/ticks.js';
 import { AdapterError, isAdapterError } from '../adapters/errors.js';
 import { openHistoryStore } from '../adapters/storage/store.js';
 import { DATA_DIR, loadMaster, sha256Hex } from '../adapters/kite/files.js';
@@ -136,7 +138,8 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
     print(`Rule set ${ruleSetId} ${unfrozen}: nothing is sealed. Run npm run scan -- --dry-run to see the lists.`);
     return { ok: false, sealed: false };
   }
-  const store = injectedStore ?? await openHistoryStore({ kind: args.store, env, now, warn: print });
+  const nseSource = ruleSet.constants['source-nse-1'];
+  const store = injectedStore ?? await openHistoryStore({ kind: args.store, env, now, warn: print, chain: nseSource === undefined ? 'kite' : 'nse' });
   await store.ready();
 
   // D, and the universe of D: start from the latest stored bar's day, so a run after the 09:00 refresh loads the series
@@ -161,7 +164,8 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
 
   const stocks = day.universe.members.map(({ symbol }) => (day.series.has(symbol) ? { symbol, series: day.series.get(symbol) }
     : day.refused.get(symbol).reasonCode === 'bars_refused' ? { symbol, error: true } : { symbol }));
-  const result = scanDay({ asOf, calendar: day.calendar, stocks, ticks: ticksFor(day.universe.members, D, kiteDir, print), constants: ruleSet.constants });
+  const ticks = nseSource === undefined ? ticksFor(day.universe.members, D, kiteDir, print) : slabTicks(day.series, nseSource);
+  const result = scanDay({ asOf, calendar: day.calendar, stocks, ticks, constants: ruleSet.constants });
   const { withBar, members } = result.coverage;
   const minPct = ruleSet.constants['gates-daily-1'].minCoveragePct;
   if (100 * withBar < minPct * members) {

@@ -108,3 +108,17 @@ Couplings hit, each with the task that removes it:
 Nothing else in `src/scan.js`, `src/calendar.js` or the seal path assumed Kite.
 
 **Re-estimate:** Phase 1 stays about 1 week with Claude Code building. Couplings 1, 3, 5 and 6 were already in T2–T5. Couplings 2 and 4 are new and add about half a day, to T7 and T3. The scan core itself needs no change.
+
+## T5 — NSE slab ticks against every saved Kite list (5 Dec 2026, eng review D6)
+
+`slabTickSchedule` (`src/ticks.js`) with the slabs frozen in `NSE_RULE_SET` was run on the EQ closes of the 45 downloaded CM files (30 Sep – 4 Dec 2026). Each of the 213 members of `universe-2026-10-16` got its October tick from its last September close. That tick was compared with `tick_size` in every saved Kite NSE list. Only October 2026 overlaps: the lists are 12–16 Oct.
+
+| Kite list | Equal (text and value) |
+|---|---|
+| instruments-NSE-2026-10-12.csv | 213/213 |
+| instruments-NSE-2026-10-13.csv | 213/213 |
+| instruments-NSE-2026-10-14.csv | 213/213 |
+| instruments-NSE-2026-10-15.csv | 213/213 |
+| instruments-NSE-2026-10-16.csv | 213/213 |
+
+Every slab is covered: 34 members at ₹0.01, 67 at ₹0.05, 91 at ₹0.1, 9 at ₹0.5, 8 at ₹1 and 4 at ₹5. TICKS-1 keeps the lowest and highest close of each class as a golden test. Kite writes ticks as `0.01 0.05 0.1 0.5 1 5`, the same text as the slabs, so zones print at the same decimals on both chains. Not checked: a month with a tick change, because no list after October was saved. The review date (the last close of the previous month) matches October only.

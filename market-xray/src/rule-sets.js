@@ -45,3 +45,26 @@ export const RULE_SET = deepFreeze({
   frozenAt: '2026-10-15T00:36:00+05:30',
   constantsHash: '720102371efdfa7d7101bc5f4dbbb2f0213c69f5fd7824f6cecd407259cd9d8e',
 });
+
+/**
+ * The NSE-sourced rule set (eng review D6, D7, D14): the same zone and gate constants, bars from the NSE
+ * UDiFF files only (never stitched onto Kite bars, which differ in volume), ticks from NSE's price slabs,
+ * and a seal written after the close auction enters at the next auction. A new rule set, not an edit of
+ * rs-720102371efd. Unfrozen: it is frozen after the 400-session backfill, before its first seal.
+ */
+export const NSE_RULE_SET = deepFreeze({
+  constants: {
+    'zone-daily-1': RULE_SET.constants['zone-daily-1'],
+    'gates-daily-1': RULE_SET.constants['gates-daily-1'],
+    'call-swing-1': { ...RULE_SET.constants['call-swing-1'], lateSealEntry: 'next_auction' },
+    'source-nse-1': {
+      bars: 'nse-udiff',
+      // Month M's tick is the slab of the last close in month M − 1. A close below slabsBelow[i] takes ticks[i]; above all, the last tick.
+      tickReview: 'last_close_of_previous_month',
+      slabsBelow: ['250', '1000', '5000', '10000', '20000'],
+      ticks: ['0.01', '0.05', '0.1', '0.5', '1', '5'],
+    },
+  },
+  frozenAt: null,
+  constantsHash: null,
+});

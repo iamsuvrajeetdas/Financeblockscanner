@@ -1336,10 +1336,12 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Files: adapters/nse/archive.js, probe/map.js, test/nse-archive.test.js
   - Verify: `npm test`
   - Built 4 Dec 2026: adapters/nse/archive.js (no-dependency zip reader), error code nse_file_invalid, SPEC rule NSE, NSE-1..7; all 27 real T0 zips parse
-- [ ] **T5 (P1, human: ~4h / CC: ~20min)** — scan — NSE slab ticks owned by the rule set; new frozen NSE rule set
+- [x] **T5 (P1, human: ~4h / CC: ~20min)** — scan — NSE slab ticks owned by the rule set; new frozen NSE rule set
   - Surfaced by: Scope S1, red flag 6 — D6
   - Files: src/rule-sets.js, jobs/scan.js, src/ticks.js (or inside rule-sets), test/ticks.test.js, test/scan-job.test.js
   - Verify: slab ticks equal saved Kite lists for every overlapping month
+  - Built 5 Dec 2026: src/ticks.js (`slabTick`, `slabTickSchedule`, `slabTicks`); `NSE_RULE_SET` (same zone and gate constants, `lateSealEntry: 'next_auction'`, `source-nse-1` with the slabs; unfrozen until after the backfill); `npm run scan` dispatches on `source-nse-1`: slab ticks and the NSE store chain. TICKS-1..4, SEAL-8; 574/574 in three time zones. Verify: 213/213 against all five October Kite lists (PROBE_1B.md, T5); October is the only overlapping month
+  - Open: sealing with the NSE rule set needs `cutoffAt` (T8); `npm run replay` stays Kite-only
 - [ ] **T6 (P1, human: ~4h / CC: ~25min)** — corporate actions — Factor detection, back-adjustment, scaled/voided open calls
   - Surfaced by: design step 3, O4 — D3, D17
   - Files: src/corporate-actions.js, test/corporate-actions.test.js
