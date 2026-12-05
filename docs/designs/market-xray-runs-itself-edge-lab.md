@@ -1354,7 +1354,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Verify: zero-trade contract keeps its stock in the universe
   - Built 5 Dec 2026: adapters/nse/universe.js (`buildNseUniverse`, `canonicalNseUniverseJson`, `parseNseUniverse`, `nseEquityInstrument`); `storedUniverse` reads the NSE format on the NSE store and refuses a Kite snapshot there; NSE series take identity ticks from the slab month rule. NSE-8..10, SEAL-9 (NSE store end to end), STORE-25 updated. Real 27 Nov / 30 Nov / 3 Dec files: 218 members, 651 contracts, 12–18 no-trade contracts kept (PROBE_1B.md, T7). archive.js needed no change
   - Open: ICICIPRULI → ICICILIFE looks like a symbol rename; the 400-session backfill must handle renames before joining series. Writing the day's universe to the store is T8's job
-- [ ] **T8 (P1, human: ~1d / CC: ~40min)** — job — jobs/daily.js `--due`/`--step`, job_steps, heartbeat, holiday file, expected-D handshake, Muhurat rule
+- [x] **T8 (P1, human: ~1d / CC: ~40min)** — job — jobs/daily.js `--due`/`--step`, job_steps, heartbeat, holiday file, expected-D handshake, Muhurat rule
   - Surfaced by: Section 1 A1/A3, Section 2 Q3, O5 — D2, D4, D10, D18
   - Files: jobs/daily.js, jobs/scan.js, data/nse-holidays-2026.json, test/daily-job.test.js
   - Verify: fake-clock table test passes
@@ -1368,6 +1368,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: Scope S4 — D4, D8, D10
   - Files: .github/workflows/daily.yml
   - Verify: one manual dispatch run completes
+  - Built 5 Dec 2026: .github/workflows/daily.yml (crons 14:07, 16:07, 01:07, 02:37, 03:20 UTC every day; workflow_dispatch; concurrency group market-xray-daily, no cancelling; contents: read; actions pinned to commits; `node jobs/daily.js --due --store supabase`), DAILY-8 checks it against the job's own due table. The step writes the storage acknowledgement from the MX_KITE_STORAGE_ACK secret into a private settings file, since openHistoryStore needs it and the runner has no ~/.config. Open: scheduled runs start only from the default branch, so nothing runs until this branch is merged; the manual dispatch run (the verify step) needs the owner's secrets and is also the first GitHub probe of NSE (D16); every seal fails until NSE_RULE_SET is frozen
 - [ ] **T11 (P1, human: ~1d / CC: ~30min)** — tests — Headless E2E of the daily chain
   - Surfaced by: Section 3 T1 — D13
   - Files: test/daily-e2e.test.js, test/_support/ fixtures

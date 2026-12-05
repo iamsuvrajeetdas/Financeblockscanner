@@ -3,7 +3,7 @@ import './_support/no-network.js';
 // steps end to end on a local NSE store with a fake NSE archive, fake Telegram and a fake watchdog. No network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NSE_RULE_SET } from '../src/rule-sets.js';
 import { makeLocalStore } from '../adapters/storage/local-store.js';
@@ -258,4 +258,26 @@ test('DAILY-7 job steps: write-once in both stores, NSE chain only, detail at mo
   await assert.rejects(supa.putJobStep({ job: 'daily', day: '2026-10-13', step: 'seal', detail: {} }), (e) => isAdapterError(e, 'already_sealed'));
   assert.deepEqual(inserted[0], { table: 'job_steps', rows: [{ job: 'daily', day: '2026-10-13', step: 'seal', detail: {} }] });
   await assert.rejects(makeSupabaseStore({ client, chain: 'kite' }).putJobStep({ job: 'daily', day: '2026-10-13', step: 'seal', detail: {} }), /NSE chain only/);
+});
+
+test('DAILY-8 the workflow: the five IST slots every day, --due on the NSE store, one run at a time, read-only, secrets only as step env', () => {
+  const text = readFileSync(new URL('../../.github/workflows/daily.yml', import.meta.url), 'utf8');
+  const slots = [...text.matchAll(/^\s+- cron: '(\d+) (\d+) \* \* \*'/gm)].map(([, m, h]) => {
+    const ist = (Number(h) * 60 + Number(m) + 330) % 1440;
+    return `${String(Math.floor(ist / 60)).padStart(2, '0')}:${String(ist % 60).padStart(2, '0')}`;
+  });
+  assert.deepEqual(slots, ['19:37', '21:37', '06:37', '08:07', '08:50'], 'D8 times, every calendar day for the heartbeat');
+  // What each slot does on a Thursday with nothing yet done that day, from the job's own table.
+  const thu = (hm) => steps(dueSteps({ nowMs: at(`2026-12-03T${hm}:00+05:30`), days: DAYS_2026, done: new Set(['heartbeat 2026-12-03 beat', 'daily 2026-12-02 card']) }));
+  assert.deepEqual(thu('19:37'), ['daily 2026-12-03 fetch', 'daily 2026-12-03 seal']);
+  assert.deepEqual(steps(dueSteps({ nowMs: at('2026-12-04T08:07:00+05:30'), days: DAYS_2026, done: new Set(['heartbeat 2026-12-04 beat']) })),
+    ['daily 2026-12-03 fetch', 'daily 2026-12-03 seal'], 'the last slot is before the 08:45 cutoff');
+  assert.deepEqual(steps(dueSteps({ nowMs: at('2026-12-04T08:50:00+05:30'), days: DAYS_2026, done: new Set(['heartbeat 2026-12-04 beat']) })), ['daily 2026-12-03 card']);
+  assert.match(text, /^\s+workflow_dispatch:$/m);
+  assert.match(text, /^concurrency:\n\s+group: market-xray-daily\n\s+cancel-in-progress: false$/m);
+  assert.match(text, /^permissions:\n\s+contents: read$/m);
+  assert.match(text, /^\s+run: node jobs\/daily\.js --due --store supabase$/m);
+  assert.match(text, /persist-credentials: false/);
+  for (const line of text.split('\n').filter((l) => l.includes('secrets.'))) assert.match(line, /^\s+[A-Z_]+: \$\{\{ secrets\.[A-Z_]+ \}\}$/, line);
+  for (const uses of text.match(/uses: \S+/g)) assert.match(uses, /@[0-9a-f]{40}$/, `${uses} is pinned to a commit`);
 });

@@ -1,0 +1,54 @@
+# Market X-Ray: the NSE chain's unattended day (eng review D4, D8, D10; T10; market-xray/SPEC.md DAILY).
+# Every run calls jobs/daily.js --due, which reads the IST clock, the holiday file and the job_steps table and does
+# whatever is due and not yet done, so a run GitHub starts late or drops is caught up by the next one. The times sit
+# 7 minutes off the hour, where GitHub's scheduler is less busy (D8). Scheduled runs start only from the default branch.
+name: market-xray daily
+
+on:
+  schedule:
+    - cron: '7 14 * * *'   # 19:37 IST: first seal attempt of the day's files
+    - cron: '7 16 * * *'   # 21:37 IST
+    - cron: '7 1 * * *'    # 06:37 IST
+    - cron: '37 2 * * *'   # 08:07 IST: last attempt before the 08:45 cutoff
+    - cron: '20 3 * * *'   # 08:50 IST: the card, or no-session, then the watchdog ping; every day, with the heartbeat
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time; a queued run waits instead of cancelling the one in progress.
+concurrency:
+  group: market-xray-daily
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: market-xray
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Write the storage acknowledgement the owner made with npm run storage:ack
+        env:
+          MX_KITE_STORAGE_ACK: ${{ secrets.MX_KITE_STORAGE_ACK }}
+          MX_SUPABASE_REGION: ${{ secrets.MX_SUPABASE_REGION }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/market-xray-config"
+          printf 'MX_KITE_STORAGE_ACK=%s\nMX_SUPABASE_REGION=%s\n' "$MX_KITE_STORAGE_ACK" "$MX_SUPABASE_REGION" > "$RUNNER_TEMP/market-xray-config/storage.env"
+      - name: Run what is due
+        env:
+          MARKET_XRAY_CONFIG_DIR: ${{ runner.temp }}/market-xray-config
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          HEALTHCHECK_PING_URL: ${{ secrets.HEALTHCHECK_PING_URL }}
+        run: node jobs/daily.js --due --store supabase
