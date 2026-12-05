@@ -7,7 +7,9 @@ import { expectCode } from './_support/date-guard.js';
 
 const LIVE = makeSourceRegistry({ mode: 'live' });
 
-test('SRC-1 only the synthetic fixture source is connected; every provider is unverified except the Kite instrument list', () => {
+test('SRC-1 only the synthetic fixture source is connected; every provider is unverified except the Kite instrument list and the NSE files read on 4 Dec', () => {
+  const VERIFIED = ['daily-bars/NSE UDiFF CM bhavcopy (end-of-day download; read 4 Dec 2026)', 'instrument-master/Kite Connect instrument list',
+    'futures-eod/NSE UDiFF F&O bhavcopy (end-of-day download; read 4 Dec 2026)', 'corporate-actions/NSE F&O lot changes (split and bonus factor; TECHM 30 Nov 2026)'];
   assert.equal(SOURCE_REGISTRY.mode, 'fixture');
   assert.deepEqual(SOURCE_IDS, ['fixture', 'daily-bars', 'intraday-bars', 'depth', 'quotes', 'trade-level-volume', 'institutional-disclosures',
     'participant-classification', 'instrument-master', 'futures-eod', 'sector-membership', 'trading-calendar', 'corporate-actions', 'futures-quotes']);
@@ -15,12 +17,12 @@ test('SRC-1 only the synthetic fixture source is connected; every provider is un
   for (const s of SOURCE_REGISTRY.sources) {
     assert.equal(s.connection, s.id === 'fixture' ? 'synthetic' : 'not_connected', s.id);
     for (const c of s.candidates) {
-      const expected = s.id === 'instrument-master' && c.name === 'Kite Connect instrument list' ? 'verified' : 'unverified';
+      const expected = VERIFIED.includes(`${s.id}/${c.name}`) ? 'verified' : 'unverified';
       assert.equal(c.verification, expected, `${s.id}: ${c.name}`);
       if (c.verification === 'verified') verified.push(`${s.id}/${c.name}`);
     }
   }
-  assert.deepEqual(verified, ['instrument-master/Kite Connect instrument list'], 'exactly one verified provider');
+  assert.deepEqual(verified, VERIFIED, 'exactly these verified providers');
   assert.ok(isRegistered(SOURCE_REGISTRY));
   assert.ok(Object.isFrozen(SOURCE_REGISTRY.sources[0]));
 });

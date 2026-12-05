@@ -61,6 +61,26 @@ The secret key is already saved in `~/.config/market-xray/supabase.env` (mode 60
 
 To remove the schema itself, first remove `market_xray` from Exposed schemas, then run `storage/migrations/900_drop.sql` in the SQL editor. This is irreversible.
 
+## The NSE chain (`market_xray_nse`)
+
+The unattended chain (`npm run daily`, SPEC.md DAILY) keeps its data apart from the Kite chain, in schema `market_xray_nse` of the same project, or locally in `data/store-nse/` (`MX_NSE_STORE_DIR` overrides it). Its tables have the Kite chain's shapes, with these differences:
+
+- `daily_bars` hold NSE end-of-day CM prices (source `nse-udiff`), final from 15:30 IST on their own session; a split or bonus writes a new series version with the earlier bars back-adjusted;
+- `universe_snapshots` hold the day's NSE universe: every underlying with a listed stock future in that day's F&O file;
+- `call_seals` also hold each seal's `cutoff_at` (08:45 IST on the next session); the database refuses a seal inserted after it;
+- `job_steps` record each done step of the daily job once (`job`, `day`, `step`, a JSON detail of at most 4,096 bytes), including one heartbeat row every calendar day, which keeps the free project from pausing. A fetch step's detail lists the day's possible corporate actions, which the seal and the card read back;
+- `call_seals` and `job_steps` take select and insert only: deleting a seal or a step needs the owner in the SQL editor, and `storage:purge` refuses the NSE chain.
+
+Setup, once, after 001 and 002: paste `storage/migrations/003_nse_chain.sql` into SQL Editor > New query and Run, then add `market_xray_nse` to Exposed schemas. `903_drop_nse.sql` deletes the whole NSE schema; read its notes first.
+
+| Command | What it does |
+|---|---|
+| `npm run daily -- --store local\|supabase --due` | Does every step that is due and not yet recorded (fetch, seal, card, heartbeat); the GitHub workflow `.github/workflows/daily.yml` runs it five times a day. |
+| `npm run daily -- --store local\|supabase --step backfill --day D` | Fetches the 400 sessions up to D that are not yet stored, oldest first, one NSE file every 3 s (about 40 minutes), and stops at the first refusal; run it again to resume. |
+| `npm run daily -- --store local\|supabase --step fetch\|seal\|card\|no-session\|beat --day D` | Runs one step by hand. |
+
+Expected size: about 400 sessions × 220 stocks ≈ 88,000 bar rows and 400 universe documents of about 60 KB each, roughly 50–60 MB [estimated].
+
 ## Free plan limits
 
 - 500 MB of database: above it the project turns read-only (`read_only`). Expected use is about 65 MB (about 41–45 MB of daily bars for three years of the universe). `storage:check` prints the size.

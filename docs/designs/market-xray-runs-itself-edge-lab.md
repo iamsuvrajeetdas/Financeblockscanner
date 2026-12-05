@@ -1369,18 +1369,21 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Files: .github/workflows/daily.yml
   - Verify: one manual dispatch run completes
   - Built 5 Dec 2026: .github/workflows/daily.yml (crons 14:07, 16:07, 01:07, 02:37, 03:20 UTC every day; workflow_dispatch; concurrency group market-xray-daily, no cancelling; contents: read; actions pinned to commits; `node jobs/daily.js --due --store supabase`), DAILY-8 checks it against the job's own due table. The step writes the storage acknowledgement from the MX_KITE_STORAGE_ACK secret into a private settings file, since openHistoryStore needs it and the runner has no ~/.config. Open: scheduled runs start only from the default branch, so nothing runs until this branch is merged; the manual dispatch run (the verify step) needs the owner's secrets and is also the first GitHub probe of NSE (D16); every seal fails until NSE_RULE_SET is frozen
-- [ ] **T11 (P1, human: ~1d / CC: ~30min)** — tests — Headless E2E of the daily chain
+- [x] **T11 (P1, human: ~1d / CC: ~30min)** — tests — Headless E2E of the daily chain
   - Surfaced by: Section 3 T1 — D13
   - Files: test/daily-e2e.test.js, test/_support/ fixtures
   - Verify: `npm test`
-- [ ] **T12 (P1, human: ~2h / CC: ~10min)** — job — `--step backfill`: 400 days of CM + F&O, one file at a time
+  - Built 5 Dec 2026: test/daily-e2e.test.js DAILY-11..12 — a 127.0.0.1 server serves zipped UDiFF files, Telegram and the ping to the real archive client: one seal at 19:37, one card and one ping at 08:50, a Saturday ping and heartbeat rows; NSE's 403 fails the run after one request; the late 08:57 run posts "not sealed". Shared helpers moved to test/_support/daily-world.js
+- [x] **T12 (P1, human: ~2h / CC: ~10min)** — job — `--step backfill`: 400 days of CM + F&O, one file at a time
   - Surfaced by: design step 2, D20, Section 4 P1
   - Files: jobs/daily.js
   - Verify: backfill run log shows 400 days and row counts
-- [ ] **T13 (P2, human: ~1h / CC: ~10min)** — docs — Update SPEC/DATA_CONTRACT for the NSE source, finality rule and new rule set
+  - Built 5 Dec 2026: `--step backfill --day D` in jobs/daily.js, DAILY-9: the 400 sessions ending at D (weekdays in years without a holiday list, so about 390 real sessions), oldest first, skipping recorded days, stopping at the first refusal. Also: a fetch stores bars for stocks called in the last 8 sessions' seals (DAILY-10). Checked on real files: one fetch of 4 Dec stored 218/218 bars. Open: the full run (about 800 requests, ~40 min) needs the owner's go-ahead and a store; it does not fit the workflow's 30-minute limit, so run it from the laptop; symbol renames (ICICIPRULI → ICICILIFE) start a new short series; a split of a stock outside the F&O list is not detected
+- [x] **T13 (P2, human: ~1h / CC: ~10min)** — docs — Update SPEC/DATA_CONTRACT for the NSE source, finality rule and new rule set
   - Surfaced by: design constraint "every change ships with SPEC/DATA_CONTRACT updates"; D7, D14
   - Files: market-xray/SPEC.md, DATA_CONTRACT.md, STORAGE.md
   - Verify: docs-in-step drift tests pass
+  - Built 5 Dec 2026: src/sources.js and DATA_CONTRACT.md name NSE's CM and F&O files and their lot changes as verified providers (read 4 Dec), with the honest-client terms note, close_1530 finality and the hand-typed holiday file; STORAGE.md has an NSE chain section (schema, job_steps, cutoff, migration 003, the daily commands); SPEC DAILY covers backfill and called stocks
 
 ### Unresolved decisions
 None in this review.

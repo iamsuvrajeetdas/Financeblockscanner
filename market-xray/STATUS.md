@@ -134,7 +134,7 @@ Qualification gates, ranking and the full-universe scan (slice 5); sector contex
 
 ## Source access
 
-Only the Kite instrument list is verified (12 Oct 2026): a real response was fetched on the account and its documented columns were checked. Daily bars, quotes, depth and futures quotes stay unverified until their real checks pass. Nothing was purchased, downloaded beyond the instrument lists, or deployed.
+The Kite instrument list is verified (12 Oct 2026): a real response was fetched on the account and its documented columns were checked. NSE's end-of-day CM and F&O files, and their lot changes as a split signal, are verified from real files read on 4 Dec 2026 (PROBE_1B.md, T0). Quotes, depth and futures quotes stay unverified until their real checks pass. Nothing was purchased, downloaded beyond the instrument lists, or deployed.
 
 - **Kite Connect** (Connect type with historical chart data, paid until 12 Nov 2026) is the data route. After that date bars can no longer be fetched or reconciled.
 - **Storage decision (12 Oct 2026):** the user chose private Supabase storage. Kite's terms bar databases and permanent copies of API content without Zerodha's permission, limit use to India and bar passing content to third parties; a hosted Supabase project is a third-party processor. Storage is kept minimal, private and deletable, and needs the user's own acknowledgement (`npm run storage:ack`). **Written permission from Zerodha is not held** (TODOS.md).

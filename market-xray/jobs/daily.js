@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npm run daily -- --store local|supabase (--due | --step fetch|seal|card|no-session|beat --day YYYY-MM-DD)
+// npm run daily -- --store local|supabase (--due | --step fetch|seal|card|no-session|beat|backfill --day YYYY-MM-DD)
 //
 // The NSE chain's unattended day (eng review A1, A3, Q3, O5; D2, D9, D10, D18). Every scheduled run calls --due:
 // it reads the IST clock, the hand-typed holiday file (holidays/nse-<year>.json) and the job_steps table, and does
@@ -13,6 +13,10 @@
 //   on any other day, 'no-session' logs the weekend or holiday and pings;
 // - on a listed special session (Muhurat), the evening fetch stores its files; nothing is sealed, since the
 //   calendar reads it as a short session (Q3).
+// --step backfill --day D (T12, D20) runs fetch for every session from 400 sessions before D through D that is not yet
+// recorded, oldest first, and stops at the first failure (an honest client stops when refused, D5); it resumes where
+// it stopped. A fetch also stores bars for the stocks called in the last 8 sessions' seals, so a call whose stock left
+// the F&O list keeps its prices until it settles.
 // A day is a session when it is a weekday not on the list. Without the current year's list every weekday is a
 // session, and the card says so (D2). A step that fails, or a file not yet published, is left unrecorded, so the
 // next run tries it again; the run exits 1 when a step failed. --step runs one step by hand without the clock's
@@ -44,9 +48,13 @@ import { addCallBars } from './calls.js';
 import { loadSeries, storedUniverse } from './history.js';
 
 export const HOLIDAYS_DIR = fileURLToPath(new URL('../holidays/', import.meta.url));
-const USAGE = 'npm run daily -- --store local|supabase (--due | --step fetch|seal|card|no-session|beat --day YYYY-MM-DD)';
+const USAGE = 'npm run daily -- --store local|supabase (--due | --step fetch|seal|card|no-session|beat|backfill --day YYYY-MM-DD)';
 const AREA = 'daily job';
-const STEPS = Object.freeze(['fetch', 'seal', 'card', 'no-session', 'beat']);
+const STEPS = Object.freeze(['fetch', 'seal', 'card', 'no-session', 'beat', 'backfill']);
+/** Sessions a backfill reaches back (design step 2); years without a holiday list count every weekday. */
+export const BACKFILL_SESSIONS = 400;
+/** Seals whose calls may still be open: the call's horizon is 5 full sessions after its entry (call-swing-1). */
+const OPEN_CALL_SESSIONS = 8;
 const SEAL_FROM = 19 * 60 + 30;
 const CARD_FROM = 8 * 60 + 50;
 
@@ -164,10 +172,13 @@ async function fetchStep(ctx, D) {
   const splits = new Map(actions.filter((a) => a.kind === 'split_or_bonus').map((a) => [a.symbol, a]));
   const eq = new Map(cm.records.filter((r) => r.SctySrs === 'EQ').map((r) => [r.TckrSymb, r]));
   const runId = randomUUID();
+  const members = universe.members.map((m) => m.symbol);
+  const called = (await recentCalls(ctx, D)).filter((symbol) => !members.includes(symbol));
   let written = 0;
-  for (const member of universe.members) {
-    const r = eq.get(member.symbol);
+  for (const symbol of [...members, ...called]) {
+    const r = eq.get(symbol);
     if (r === undefined || Number(r.TtlTradgVol) === 0) continue;
+    const member = { symbol, series: 'EQ' };
     const instrumentKey = memberInstrumentKey(member);
     const { state, bars } = await ctx.store.getBars({ instrumentKey, include: 'all' });
     if (bars.some((b) => b.sessionDate === D)) continue; // stored by an earlier run of this step
@@ -185,8 +196,21 @@ async function fetchStep(ctx, D) {
   const possible = actions.filter((a) => a.kind === 'possible_corporate_action').map((a) => a.symbol);
   const detail = { members: universe.members.length, bars: written, splits: [...splits.values()].map((a) => `${a.symbol} ${a.factor.num}/${a.factor.den}`), possible,
     revisions: actions.filter((a) => a.kind === 'lot_revision').length };
-  return { done: true, detail, note: `${written} bars of ${universe.members.length} members${detail.splits.length > 0 ? `${SEP}split ${detail.splits.join(', ')}` : ''}`
+  if (called.length > 0) detail.called = called;
+  return { done: true, detail, note: `${written} bars for ${universe.members.length} members${called.length > 0 ? ` and ${called.length} called stocks` : ''}${detail.splits.length > 0 ? `${SEP}split ${detail.splits.join(', ')}` : ''}`
     + `${possible.length > 0 ? `${SEP}possible corporate action ${possible.join(', ')}` : ''}` };
+}
+
+/** The stocks of both arms' calls in the seals of the last OPEN_CALL_SESSIONS sessions before D. */
+async function recentCalls(ctx, D) {
+  let from = D;
+  for (let i = 0; i < OPEN_CALL_SESSIONS; i += 1) from = ctx.days.prev(from);
+  const seals = (await ctx.store.getSeals({ ruleSetId: ruleSetIdentity(ctx.ruleSet).ruleSetId })).filter((s) => s.dataDate >= from && s.dataDate < D);
+  return [...new Set(seals.flatMap(({ sealJson, hash }) => {
+    const seal = JSON.parse(sealJson);
+    const coin = coinDraw({ seal, u: (i) => coinU(hash, i) });
+    return [...seal.buying, ...seal.selling].map((c) => c.symbol).concat(coin.buying, coin.selling);
+  }))].sort();
 }
 
 /** Seal D through the scan, which must find D itself (D18). */
@@ -251,7 +275,7 @@ async function noSessionStep(ctx, day) {
 const RUNNERS = Object.freeze({ fetch: fetchStep, seal: sealStep, card: cardStep, 'no-session': noSessionStep, beat: async () => ({ done: true }) });
 
 /** Run steps in order, recording each one done; a seal waits for its day's fetch. */
-async function runSteps(ctx, steps) {
+async function runSteps(ctx, steps, { stopOnFailure = false } = {}) {
   const results = [];
   const unfetched = new Set();
   for (const s of steps) {
@@ -269,6 +293,7 @@ async function runSteps(ctx, steps) {
     const status = r.done ? 'done' : r.failed ? 'failed' : 'waiting';
     ctx.print(`${s.job} ${s.day} ${s.step}: ${status}${r.note ? `${SEP}${r.note}` : ''}`);
     results.push({ ...s, status });
+    if (stopOnFailure && status === 'failed') break;
   }
   return results;
 }
@@ -292,9 +317,19 @@ export async function main({ argv = process.argv.slice(2), env = process.env, pr
   const days = tradingDays(lists);
   const ctx = { store, days, archive: archive ?? makeArchive({ fetchImpl, now }), ruleSet, env, now, print, fetchImpl, listMissing };
   let steps;
+  const done = new Set();
+  for (const job of JOB_STEP_JOBS) for (const s of await store.getJobSteps({ job })) done.add(`${s.job} ${s.day} ${s.step}`);
+  if (args.step === 'backfill') {
+    if (args.day > istDate(nowMs)) throw usage(`--day ${args.day} is after today`);
+    let from = args.day;
+    for (let i = 1; i < BACKFILL_SESSIONS; i += 1) from = days.prev(from);
+    steps = [];
+    for (let d = days.isSession(from) ? from : days.next(from); d <= args.day; d = days.next(d)) if (!done.has(`daily ${d} fetch`)) steps.push({ job: 'daily', day: d, step: 'fetch' });
+    print(`Backfill ${from} to ${args.day}: ${steps.length} sessions to fetch, ${BACKFILL_SESSIONS - steps.length} already stored; about ${Math.ceil(steps.length * 2 * 3 / 60)} minutes at one file every 3 s.`);
+    const results = await runSteps(ctx, steps, { stopOnFailure: true });
+    return { ok: results.every((r) => r.status !== 'failed'), results };
+  }
   if (args.due) {
-    const done = new Set();
-    for (const job of JOB_STEP_JOBS) for (const s of await store.getJobSteps({ job })) done.add(`${s.job} ${s.day} ${s.step}`);
     steps = dueSteps({ nowMs, days, done });
   } else steps = [{ job: args.step === 'beat' ? 'heartbeat' : 'daily', day: args.day, step: args.step }];
   const results = await runSteps(ctx, steps);

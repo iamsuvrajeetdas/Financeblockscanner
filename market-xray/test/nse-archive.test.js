@@ -2,31 +2,16 @@ import './_support/no-network.js';
 // adapters/nse/archive.js: the honest NSE archive client (eng review D5, D12, Q4). Fake fetch only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deflateRawSync } from 'node:zlib';
 import { ARCHIVE_HOST, COLUMNS, PAUSE_MS, USER_AGENT, fileUrl, makeArchive, parseDayFile, readZipEntry } from '../adapters/nse/archive.js';
 import { COLUMNS as PROBE_COLUMNS } from '../probe/map.js';
 import { isAdapterError } from '../adapters/errors.js';
+import { zip } from './_support/daily-world.js';
 
 // Real rows of 3 Dec 2026 (PROBE_1B.md, T0).
 const HEADER = 'TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4';
 const CM_ROW = '2026-12-03,2026-12-03,CM,NSE,STK,13538,INE669C01036,TECHM,EQ,,,,,TECH MAHINDRA LIMITED,911.00,914.30,886.50,896.00,896.00,906.50,,896.00,,,3686659,3302817770.05,96784,F1,1,,,,,';
 const FO_ROW = '2026-12-03,2026-12-03,FO,NSE,STF,59133,,TECHM,,2026-12-29,2026-12-29,,,TECHM26DECFUT,917.80,917.80,892.50,902.90,902.50,909.95,896.00,902.90,30837600,168000,2141,2313495300.00,1846,F1,1200,,,,,';
 const CM = `${HEADER}\n${CM_ROW}\n`;
-
-/** A one-entry zip archive, deflated (method 8) or stored (method 0). */
-function zip(text, { method = 8, name = 'f.csv' } = {}) {
-  const raw = Buffer.from(text);
-  const data = method === 8 ? deflateRawSync(raw) : raw;
-  const n = Buffer.from(name);
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(method, 8); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(n.length, 26);
-  const cd = Buffer.alloc(46);
-  cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(method, 10); cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(raw.length, 24); cd.writeUInt16LE(n.length, 28); cd.writeUInt32LE(0, 42);
-  const cdAt = 30 + n.length + data.length;
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10); eocd.writeUInt32LE(46 + n.length, 12); eocd.writeUInt32LE(cdAt, 16);
-  return Buffer.concat([local, n, data, cd, n, eocd]);
-}
 
 const response = (status, body = Buffer.alloc(0), headers = {}) => ({
   status, headers: new Headers(headers), arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length),

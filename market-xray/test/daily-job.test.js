@@ -5,22 +5,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NSE_RULE_SET } from '../src/rule-sets.js';
 import { makeLocalStore } from '../adapters/storage/local-store.js';
 import { makeSupabaseStore } from '../adapters/storage/supabase-store.js';
-import { barsFingerprint } from '../adapters/kite/daily-bars.js';
 import { TELEGRAM_API } from '../adapters/notify.js';
 import { isAdapterError } from '../adapters/errors.js';
 import { ruleSetIdentity } from '../jobs/scan.js';
 import { cutoffFor, dueSteps, loadHolidays, main, parseDailyArgs, tradingDays } from '../jobs/daily.js';
-import { MEMBERS, SESSIONS, memberRows, makeClock } from './_support/fake-kite.js';
+import { makeClock } from './_support/fake-kite.js';
 import { testTempDir } from './_support/no-network.js';
-import { foFile, nseUniverseRow, stfRecords } from './_support/nse-universe.js';
+import { foFile, stfRecords } from './_support/nse-universe.js';
+import { ENV, FROZEN, SYMBOLS, dayFiles, fakeArchive, fakeHttp, files13, seeded } from './_support/daily-world.js';
 
-const RUN = '00000000-0000-4000-8000-000000000001';
-const SYMBOLS = MEMBERS.map((m) => m.symbol).sort();
-const FROZEN = Object.freeze({ ...NSE_RULE_SET, frozenAt: '2026-10-01T00:00:00+05:30', constantsHash: ruleSetIdentity(NSE_RULE_SET).constantsHash });
-const ENV = Object.freeze({ TELEGRAM_BOT_TOKEN: '123456:AbC-dEf_ghIJklmnOPQ', TELEGRAM_CHAT_ID: '987654321', HEALTHCHECK_PING_URL: 'https://hc-ping.com/1f2e3d4c-0000-4000-8000-123456789abc' });
 const DAYS_2026 = tradingDays(new Map([[2025, null], [2026, loadHolidays(2026)], [2027, null]]));
 const at = (iso) => Date.parse(iso);
 const steps = (list) => list.map((s) => `${s.job} ${s.day} ${s.step}`);
@@ -68,50 +63,6 @@ test('DAILY-2 the 2026 holiday file: 15 weekday holidays and the Muhurat session
   assert.throws(() => parseDailyArgs(['--step', 'seal']), /--step needs --day/);
   assert.deepEqual(parseDailyArgs(['--store', 'local', '--step', 'card', '--day', '2026-12-03']), { store: 'local', due: false, step: 'card', day: '2026-12-03' });
 });
-
-/** Fake NSE archive: the files given, by '<kind> <date>'; every other file is absent. */
-function fakeArchive(files) {
-  const calls = [];
-  return { calls, fetchDay: async (kind, date) => { calls.push(`${kind} ${date}`); return files[`${kind} ${date}`] ?? { status: 'absent', kind, date, url: 'x' }; } };
-}
-
-/** Fake Telegram and watchdog: every request answers 200. */
-function fakeHttp() {
-  const calls = [];
-  return { calls, fetchImpl: async (url, init) => { calls.push({ url, body: init.body === undefined ? null : JSON.parse(init.body) }); return { status: 200, json: async () => ({ ok: true }) }; } };
-}
-
-/** A local NSE store with the 12 Oct universe and every member's bars through 12 Oct. */
-async function seeded(clock) {
-  const store = makeLocalStore({ dir: testTempDir('daily-'), chain: 'nse', now: clock.now });
-  await store.putUniverseSnapshot(nseUniverseRow('2026-10-12', SYMBOLS));
-  const fetchedAt = '2026-10-12T19:40:00+05:30';
-  for (const [k, m] of MEMBERS.entries()) {
-    const bars = memberRows(k, SESSIONS.filter((d) => d >= '2023-10-12' && d <= '2026-10-12')).map((r) => ({ sessionDate: r.date, open: r.open, high: r.high, low: r.low,
-      close: r.close, volume: r.volume, closeCheck: 'unchecked', missingInSourceSince: null, revision: 1, firstRetrievedAt: fetchedAt, retrievedAt: fetchedAt, runId: RUN,
-      provenance: 'synthetic' }));
-    await store.replaceSeries({ bars, state: { instrumentKey: `NSE:EQ:${m.symbol}:EQ`, symbol: m.symbol, instrumentToken: m.token, currentVersion: 1,
-      fingerprint: barsFingerprint(bars), firstSession: bars[0].sessionDate, lastSession: '2026-10-12', fetchedThrough: '2026-10-12', fetchedAt, lastRunId: RUN,
-      lastOutcome: 'ok', provenance: 'synthetic' } });
-  }
-  return store;
-}
-
-/** The F&O and CM files of 13 Oct: each member repeats its 12 Oct bar, unless `over` gives its row; `lots` changes lot sizes. */
-async function files13(store, { over = {}, lots = {} } = {}) {
-  const date = '2026-10-13';
-  const fo = foFile(date, stfRecords(date, SYMBOLS).map((r) => ({ ...r, TradDt: date, NewBrdLotQty: lots[r.TckrSymb] ?? r.NewBrdLotQty })), '2026-10-13T13:30:00.000Z');
-  const records = [];
-  for (const m of MEMBERS) {
-    const last = (await store.getBars({ instrumentKey: `NSE:EQ:${m.symbol}:EQ`, include: 'all' })).bars.find((b) => b.sessionDate === '2026-10-12');
-    const row = { open: last.open, high: last.high, low: last.low, close: last.close, volume: last.volume, ...over[m.symbol] };
-    records.push({ TradDt: date, FinInstrmId: String(m.token), ISIN: 'INE000000000', TckrSymb: m.symbol, SctySrs: 'EQ', OpnPric: row.open, HghPric: row.high, LwPric: row.low,
-      ClsPric: row.close, LastPric: row.close, PrvsClsgPric: last.close, TtlTradgVol: String(row.volume) });
-  }
-  const cm = { status: 'ok', kind: 'cm', date, url: 'https://nsearchives.nseindia.com/content/cm/test.csv.zip', retrievedAt: '2026-10-13T13:31:00.000Z', lastModified: null,
-    sha256: 'c'.repeat(64), records };
-  return { [`fo ${date}`]: fo, [`cm ${date}`]: cm };
-}
 
 test('DAILY-3 a day end to end: fetch and seal at 19:37 with the expected D and cutoff, nothing twice, the card at 08:50, a Saturday pings only', async () => {
   const clock = makeClock('2026-10-13T19:37:00+05:30');
@@ -280,4 +231,62 @@ test('DAILY-8 the workflow: the five IST slots every day, --due on the NSE store
   assert.match(text, /persist-credentials: false/);
   for (const line of text.split('\n').filter((l) => l.includes('secrets.'))) assert.match(line, /^\s+[A-Z_]+: \$\{\{ secrets\.[A-Z_]+ \}\}$/, line);
   for (const uses of text.match(/uses: \S+/g)) assert.match(uses, /@[0-9a-f]{40}$/, `${uses} is pinned to a commit`);
+});
+
+test('DAILY-9 backfill: 400 sessions oldest first, absent days skipped, resumable, and it stops at the first refusal (D5, T12)', async () => {
+  const clock = makeClock('2026-12-05T12:00:00+05:30');
+  const store = makeLocalStore({ dir: testTempDir('backfill-'), chain: 'nse', now: clock.now });
+  let from = '2026-12-04';
+  for (let i = 1; i < 400; i += 1) from = DAYS_2026.prev(from);
+  const files = { ...dayFiles(from, ['AAA', 'BBB']), ...dayFiles('2026-12-03', ['AAA', 'BBB']), ...dayFiles('2026-12-04', ['AAA', 'BBB']) };
+  const archive = fakeArchive(files);
+  const lines = [];
+  const run = (arch) => main({ argv: ['--store', 'local', '--step', 'backfill', '--day', '2026-12-04'], env: ENV, print: (l) => lines.push(l), now: clock.now, store, ruleSet: FROZEN, archive: arch });
+  const first = await run(archive);
+  assert.equal(first.ok, true);
+  assert.equal(first.results.length, 400);
+  assert.equal(archive.calls[0], `fo ${from}`);
+  assert.deepEqual(first.results.filter((r) => r.status === 'done').map((r) => r.day), [from, '2026-12-03', '2026-12-04']);
+  assert.deepEqual((await store.getBars({ instrumentKey: 'NSE:EQ:AAA:EQ', include: 'all' })).bars.map((b) => b.sessionDate), [from, '2026-12-03', '2026-12-04']);
+  assert.match(lines[0], new RegExp(`^Backfill ${from} to 2026-12-04: 400 sessions to fetch, 0 already stored`));
+
+  const refusing = { calls: [], fetchDay: async (kind, date) => {
+    refusing.calls.push(date);
+    if (date === '2026-06-01') throw Object.assign(new Error('NSE refused the FO file of 2026-06-01'), { code: 'http_error' });
+    return { status: 'absent', kind, date, url: 'x' };
+  } };
+  const second = await run(refusing);
+  assert.equal(second.ok, false);
+  assert.equal(second.results.length, 400 - 1 - DAYS_2026_SESSIONS_AFTER('2026-06-01'), 'the stored first day is skipped and nothing after the refusal is asked for');
+  assert.equal(refusing.calls.at(-1), '2026-06-01');
+  assert.ok(!refusing.calls.includes(from) && !refusing.calls.includes('2026-12-04'), 'stored days are not fetched again');
+  await assert.rejects(main({ argv: ['--step', 'backfill', '--day', '2026-12-07'], env: ENV, print: () => {}, now: clock.now, store, archive }), /after today/);
+});
+
+/** Sessions after a date through 4 Dec 2026 under the 2026 list. */
+function DAYS_2026_SESSIONS_AFTER(date) {
+  let n = 0;
+  for (let d = DAYS_2026.next(date); d <= '2026-12-04'; d = DAYS_2026.next(d)) n += 1;
+  return n;
+}
+
+test('DAILY-10 a stock called in the last 8 sessions keeps getting bars after it leaves the F&O list', async () => {
+  const clock = makeClock('2026-10-13T19:37:00+05:30');
+  const store = await seeded(clock);
+  await store.putJobStep({ job: 'daily', day: '2026-10-12', step: 'card', detail: {} });
+  const archive = fakeArchive(await files13(store));
+  await main({ argv: ['--due'], env: ENV, print: () => {}, now: clock.now, store, ruleSet: FROZEN, archive, fetchImpl: fakeHttp().fetchImpl });
+  const seal = JSON.parse((await store.getSeals({ ruleSetId: ruleSetIdentity(FROZEN).ruleSetId }))[0].sealJson);
+  const called = [...seal.buying, ...seal.selling].map((c) => c.symbol);
+  assert.ok(called.length > 0, 'the 13 Oct seal has a call');
+  const gone = called[0];
+  // 14 Oct: the stock has no futures listed any more, but its cash-market row is in the CM file.
+  const next = dayFiles('2026-10-14', SYMBOLS);
+  next['fo 2026-10-14'] = foFile('2026-10-14', stfRecords('2026-10-14', SYMBOLS.filter((s) => s !== gone)), '2026-10-14T13:30:00.000Z');
+  clock.set('2026-10-14T19:37:00+05:30');
+  const r = await main({ argv: ['--step', 'fetch', '--day', '2026-10-14'], env: ENV, print: () => {}, now: clock.now, store, ruleSet: FROZEN, archive: fakeArchive(next) });
+  assert.equal(r.ok, true);
+  const [fetched] = await store.getJobSteps({ job: 'daily', day: '2026-10-14', step: 'fetch' });
+  assert.deepEqual([fetched.detail.members, fetched.detail.bars, fetched.detail.called], [3, 4, [gone]]);
+  assert.equal((await store.getBars({ instrumentKey: `NSE:EQ:${gone}:EQ`, include: 'all' })).bars.at(-1).sessionDate, '2026-10-14');
 });
