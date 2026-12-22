@@ -4,6 +4,23 @@ A read-only scanner for Indian stocks (NSE) that shows exact price levels and ke
 
 **Next session: start with [HANDOFF.md](HANDOFF.md).**
 
+## How it works
+
+```mermaid
+flowchart TD
+  S[Synthetic test data today, Kite market data once loaded] --> C[Evidence contract and typed core]
+  C --> V[Executed volume]
+  C --> O[Visible orders]
+  C --> E[Chart estimates]
+  C --> I[Reported institutional activity]
+  V --> U[Screen with exact price levels, four kinds kept apart]
+  O --> U
+  E --> U
+  I --> U
+```
+
+No real market data has been loaded yet. The scanner is read-only.
+
 ## Status
 
 | Part | State |
